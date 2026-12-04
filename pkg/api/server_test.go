@@ -354,3 +354,24 @@ func TestQueuedScansStayPendingUntilSlotFrees(t *testing.T) {
 		t.Fatalf("peak concurrency = %d, want 1", cr.peak())
 	}
 }
+
+func TestMetadataTracksLiveDBTimestamp(t *testing.T) {
+	var mu sync.Mutex
+	built := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	s := New(Options{Scanner: harbor.Scanner{Name: "Grype"}, DBUpdatedAt: func() time.Time {
+		mu.Lock()
+		defer mu.Unlock()
+		return built
+	}}, job.NewMemoryStore(), &fakeRunner{})
+
+	get := func() string { return s.Metadata().Properties[harbor.PropVulnDBUpdatedAt] }
+	if got := get(); got != "2026-12-01T00:00:00Z" {
+		t.Fatalf("before update = %q", got)
+	}
+	mu.Lock()
+	built = built.Add(24 * time.Hour)
+	mu.Unlock()
+	if got := get(); got != "2026-12-02T00:00:00Z" {
+		t.Fatalf("after update = %q", got)
+	}
+}
