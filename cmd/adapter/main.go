@@ -28,7 +28,7 @@ func main() {
 	}
 
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: logLevel(cfg.LogLevel)}))
-	logger.Info("starting", "addr", cfg.Addr, "grype", cfg.GrypePath, "log_level", cfg.LogLevel)
+	logger.Info("starting", "max_concurrent", cfg.MaxConcurrent, "db_update_interval", cfg.DBUpdateInterval.String(), "addr", cfg.Addr, "grype", cfg.GrypePath, "log_level", cfg.LogLevel)
 
 	store := job.NewMemoryStore()
 	runner := grype.NewCLIRunner(grype.CLIOptions{
@@ -48,15 +48,14 @@ func main() {
 		logger.Info("grype ready", "version", version, "db_built_at", dbBuilt.UTC().Format(time.RFC3339))
 	}
 
-	var dbUpdatedAt func() time.Time
-	if !dbBuilt.IsZero() {
-		dbUpdatedAt = func() time.Time { return dbBuilt }
-	}
+	gate := grype.NewGate(cfg.MaxConcurrent)
+	updater := grype.NewDBUpdater(runner, gate, cfg.DBUpdateInterval, dbBuilt, logger)
 
 	handler := api.New(api.Options{
 		Scanner:       scanner,
 		RefreshAfter:  15,
-		DBUpdatedAt:   dbUpdatedAt,
+		DBUpdatedAt:   updater.BuiltAt,
+		Gate:          gate,
 		MapperOptions: grype.MapperOptions{PreferCVE: cfg.PreferCVE},
 		Logger:        logger,
 	}, store, runner)
@@ -65,12 +64,14 @@ func main() {
 		go runCleanupTicker(cfg.CleanupInterval, func() int { return store.Cleanup(cfg.JobTTL) }, logger)
 	}
 
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	go updater.Run(ctx)
+
 	server := &http.Server{Addr: cfg.Addr, Handler: handler}
 	errCh := make(chan error, 1)
 	go func() { errCh <- server.ListenAndServe() }()
-
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
 
 	select {
 	case <-ctx.Done():
