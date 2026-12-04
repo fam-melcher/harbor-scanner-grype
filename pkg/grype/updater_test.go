@@ -3,6 +3,7 @@ package grype
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -26,10 +27,10 @@ func (f *fakeCLI) UpdateDB(ctx context.Context) error {
 	return f.updateErr
 }
 
-func (f *fakeCLI) Version(context.Context) (string, time.Time, error) {
+func (f *fakeCLI) DBBuilt(context.Context) (time.Time, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return "v0", f.built, nil
+	return f.built, nil
 }
 
 func TestUpdaterRefreshesBuildTime(t *testing.T) {
@@ -127,5 +128,26 @@ func TestUpdateDBCommand(t *testing.T) {
 	}
 	if f.gotName != "/bin/grype" || len(f.gotArgs) != 2 || f.gotArgs[0] != "db" || f.gotArgs[1] != "update" {
 		t.Fatalf("got %s %v", f.gotName, f.gotArgs)
+	}
+}
+
+func TestDBBuilt(t *testing.T) {
+	f := &fakeExec{stdout: []byte(`{"built":"2026-12-04T06:21:49Z","valid":true}`)}
+	r := NewCLIRunner(CLIOptions{})
+	r.Exec = f
+	got, err := r.DBBuilt(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.Equal(time.Date(2026, 12, 4, 6, 21, 49, 0, time.UTC)) {
+		t.Fatalf("built = %v", got)
+	}
+	if strings.Join(f.gotArgs, " ") != "db status -o json" {
+		t.Fatalf("args = %v", f.gotArgs)
+	}
+
+	f.stdout = []byte(`{"built":"","valid":false}`)
+	if _, err := r.DBBuilt(context.Background()); err == nil {
+		t.Fatal("invalid DB must be an error")
 	}
 }

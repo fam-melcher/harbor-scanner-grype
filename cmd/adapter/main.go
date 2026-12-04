@@ -45,9 +45,14 @@ func main() {
 		logger.Warn("grype version unavailable", "error", err.Error())
 	} else {
 		scanner.Version = version
-		logger.Info("grype ready", "version", version, "db_built_at", dbBuilt.UTC().Format(time.RFC3339))
+		logger.Info("grype ready", "version", version)
 	}
 
+	// Recent Grype releases omit the DB from `grype version`; ask the DB itself.
+	if built, err := runner.DBBuilt(context.Background()); err == nil {
+		dbBuilt = built
+		logger.Info("grype db present", "db_built_at", built.UTC().Format(time.RFC3339))
+	}
 	gate := grype.NewGate(cfg.MaxConcurrent)
 	updater := grype.NewDBUpdater(runner, gate, cfg.DBUpdateInterval, dbBuilt, logger)
 
