@@ -102,6 +102,8 @@ Everything is an environment variable.
 | `SCANNER_GRYPE_DB_AUTO_UPDATE` | `false` | let grype refresh its DB per scan |
 | `SCANNER_PREFER_CVE` | `true` | report GHSA-only findings under their related CVE id |
 | `SCANNER_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
+| `SCANNER_GRYPE_DB_UPDATE_INTERVAL` | `6h` | run `grype db update` in-process this often, and once at startup if no DB is present (`0` = never update periodically). Scans wait while an update runs |
+| `SCANNER_MAX_CONCURRENT` | `2` | maximum parallel grype scan processes (>= 1); further jobs stay pending until a slot frees |
 
 Registry credentials arrive per request from Harbor and are passed to the `grype` child process
 through its environment only. They are never written to disk or logged.
