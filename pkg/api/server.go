@@ -29,7 +29,8 @@ const maxBodyBytes = 1 << 20
 type Options struct {
 	Scanner       harbor.Scanner   // name/vendor/version reported in metadata and reports
 	RefreshAfter  int              // seconds for the Refresh-After header on 302 (default 15)
-	DBUpdatedAt   func() time.Time // for the metadata property; nil -> property omitted
+	DBUpdatedAt   func() time.Time // for the metadata property, called per request; nil -> property omitted
+	Gate          *grype.Gate      // bounds concurrent scans and yields to DB updates; nil -> unbounded
 	MapperOptions grype.MapperOptions
 	Logger        *slog.Logger // nil -> slog.Default()
 }
@@ -151,6 +152,15 @@ func (s *Server) runScan(j *job.Job) {
 			_ = s.store.SetError(j.ID, fmt.Sprintf("scan panicked: %v", p))
 		}
 	}()
+	// Wait for a scan slot while still Pending, so Harbor keeps polling.
+	if s.opts.Gate != nil {
+		release, err := s.opts.Gate.AcquireScan(context.Background())
+		if err != nil {
+			_ = s.store.SetError(j.ID, "wait for scan slot: "+err.Error())
+			return
+		}
+		defer release()
+	}
 	if err := s.store.SetRunning(j.ID); err != nil {
 		return // the job was cleaned up before the scan started
 	}
