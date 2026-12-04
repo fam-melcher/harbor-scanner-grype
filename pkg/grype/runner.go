@@ -200,6 +200,15 @@ func (r *CLIRunner) Scan(ctx context.Context, req harbor.ScanRequest) (*Document
 	return &doc, nil
 }
 
+// UpdateDB runs `grype db update`, with the same binary and process
+// environment as scans (so GRYPE_DB_CACHE_DIR applies).
+func (r *CLIRunner) UpdateDB(ctx context.Context) error {
+	if _, err := r.Exec.Run(ctx, r.Opts.Path, []string{"db", "update"}, []string{EnvCheckAppUpdate + "=false"}); err != nil {
+		return fmt.Errorf("grype db update: %w", err)
+	}
+	return nil
+}
+
 // versionOutput is the subset of `grype version -o json` we consume.
 type versionOutput struct {
 	Version string `json:"version"`
