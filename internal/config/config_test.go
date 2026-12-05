@@ -14,7 +14,7 @@ func TestDefaults(t *testing.T) {
 	}
 	want := Config{Addr: ":8080", GrypePath: "grype", ScanTimeout: 5 * time.Minute, JobTTL: time.Hour,
 		CleanupInterval: 5 * time.Minute, PreferCVE: true, LogLevel: "info",
-		DBUpdateInterval: 6 * time.Hour, MaxConcurrent: 2, QueueTimeout: 30 * time.Minute}
+		DBUpdateInterval: 6 * time.Hour, MaxConcurrent: 2, QueueTimeout: 30 * time.Minute, SyftPath: "syft"}
 	if c != want {
 		t.Fatalf("defaults = %+v, want %+v", c, want)
 	}
@@ -27,13 +27,14 @@ func TestOverrides(t *testing.T) {
 		"SCANNER_REGISTRY_USE_HTTP": "1", "SCANNER_GRYPE_DB_AUTO_UPDATE": "true", "SCANNER_PREFER_CVE": "false",
 		"SCANNER_LOG_LEVEL": "debug", "SCANNER_GRYPE_DB_UPDATE_INTERVAL": "30m", "SCANNER_MAX_CONCURRENT": "4",
 		"SCANNER_QUEUE_TIMEOUT": "10m",
+		"SCANNER_SYFT_PATH":     "/opt/syft", "SCANNER_SYFT_INCLUDE_OWNED_BINARIES": "true",
 	}))
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := Config{Addr: ":9000", GrypePath: "/opt/grype", ScanTimeout: 90 * time.Second, JobTTL: 0,
 		CleanupInterval: time.Minute, InsecureSkipTLS: true, UseHTTP: true, DBAutoUpdate: true, PreferCVE: false, LogLevel: "debug",
-		DBUpdateInterval: 30 * time.Minute, MaxConcurrent: 4, QueueTimeout: 10 * time.Minute}
+		DBUpdateInterval: 30 * time.Minute, MaxConcurrent: 4, QueueTimeout: 10 * time.Minute, SyftPath: "/opt/syft", SyftIncludeOwned: true}
 	if c != want {
 		t.Fatalf("got %+v, want %+v", c, want)
 	}
@@ -41,11 +42,12 @@ func TestOverrides(t *testing.T) {
 
 func TestInvalidValues(t *testing.T) {
 	for k, v := range map[string]string{
-		"SCANNER_SCAN_TIMEOUT":               "soon",
-		"SCANNER_REGISTRY_INSECURE_SKIP_TLS": "yes",
-		"SCANNER_LOG_LEVEL":                  "loud",
-		"SCANNER_MAX_CONCURRENT":             "0",
-		"SCANNER_GRYPE_DB_UPDATE_INTERVAL":   "-1h",
+		"SCANNER_SCAN_TIMEOUT":                "soon",
+		"SCANNER_REGISTRY_INSECURE_SKIP_TLS":  "yes",
+		"SCANNER_LOG_LEVEL":                   "loud",
+		"SCANNER_MAX_CONCURRENT":              "0",
+		"SCANNER_SYFT_INCLUDE_OWNED_BINARIES": "maybe",
+		"SCANNER_GRYPE_DB_UPDATE_INTERVAL":    "-1h",
 	} {
 		if _, err := Load(env(map[string]string{k: v})); err == nil {
 			t.Errorf("%s=%q must be rejected", k, v)
