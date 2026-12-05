@@ -15,10 +15,13 @@ type MapperOptions struct {
 	// first related CVE so Harbor CVE allowlists apply. The original ID is
 	// kept in vendor_attributes["grype_id"]. Default true.
 	PreferCVE bool
+	// StatusFromFix sets each item's status from Grype's fix info (see
+	// fixStatus), so a changed fix state or fix version reaches Harbor.
+	StatusFromFix bool
 }
 
 // DefaultMapperOptions returns the recommended options.
-func DefaultMapperOptions() MapperOptions { return MapperOptions{PreferCVE: true} }
+func DefaultMapperOptions() MapperOptions { return MapperOptions{PreferCVE: true, StatusFromFix: true} }
 
 // Mapper converts Grype output into Harbor reports.
 type Mapper struct {
@@ -66,7 +69,7 @@ func (m *Mapper) Map(doc *Document, artifact harbor.Artifact) *harbor.ScanReport
 			continue
 		}
 		index[key] = len(items)
-		items = append(items, newItem(match, id))
+		items = append(items, newItem(match, id, m.Options.StatusFromFix))
 	}
 	sort.Slice(items, func(i, j int) bool {
 		if items[i].Severity.Rank() != items[j].Severity.Rank() {
@@ -133,25 +136,48 @@ func pickID(match Match, preferCVE bool) string {
 	return id
 }
 
-func newItem(match Match, id string) harbor.VulnerabilityItem {
+func newItem(match Match, id string, statusFromFix bool) harbor.VulnerabilityItem {
 	v := match.Vulnerability
 	a := match.Artifact
-	return harbor.VulnerabilityItem{
+	cvss := effectiveCVSS(match)
+	fixVersion := selectFixVersion(a.Version, v.Fix.Versions, versionConstraints(match.MatchDetails))
+	item := harbor.VulnerabilityItem{
 		ID:               id,
 		Pkg:              a.Name,
 		Version:          a.Version,
-		FixVersion:       selectFixVersion(a.Version, v.Fix.Versions, versionConstraints(match.MatchDetails)),
+		FixVersion:       fixVersion,
 		Severity:         MapSeverity(v.Severity),
 		Description:      v.Description,
 		Links:            matchLinks(match),
 		Layer:            layerFrom(a.Locations),
-		PreferredCVSS:    preferredCVSS(v.Cvss),
+		PreferredCVSS:    preferredCVSS(cvss),
 		CweIDs:           cweIDs(v.CWEs),
-		VendorAttributes: vendorAttributes(v, a, match.MatchDetails, id),
+		VendorAttributes: vendorAttributes(v, cvss, a, match.MatchDetails, id),
 	}
+	if statusFromFix {
+		item.Status = fixStatus(v.Fix.State, fixVersion)
+	}
+	return item
 }
 
-func vendorAttributes(v Vulnerability, a Package, details []MatchDetails, id string) map[string]any {
+// fixStatus renders Grype's fix info as a short Harbor status. Harbor
+// updates a stored finding on a rescan only when severity or status
+// changed, so the fix state and version are folded into the status.
+func fixStatus(state, fixVersion string) string {
+	switch strings.ToLower(state) {
+	case "fixed":
+		if fixVersion != "" {
+			return "fixed in " + fixVersion
+		}
+	case "not-fixed":
+		return "not fixed"
+	case "wont-fix":
+		return "won't fix"
+	}
+	return "unknown"
+}
+
+func vendorAttributes(v Vulnerability, cvss []Cvss, a Package, details []MatchDetails, id string) map[string]any {
 	attrs := map[string]any{}
 	if a.PURL != "" {
 		attrs[AttrPURL] = a.PURL
@@ -168,7 +194,7 @@ func vendorAttributes(v Vulnerability, a Package, details []MatchDetails, id str
 	if v.ID != "" && v.ID != id {
 		attrs[AttrGrypeID] = v.ID
 	}
-	if c := trivyCVSS(v.Cvss); c != nil {
+	if c := trivyCVSS(cvss); c != nil {
 		attrs[AttrCVSS] = c
 	}
 	return attrs
@@ -226,6 +252,37 @@ func layerFrom(locations []Location) *harbor.Layer {
 		return &harbor.Layer{Digest: locations[0].LayerID}
 	}
 	return nil
+}
+
+// effectiveCVSS returns the vulnerability's own CVSS list, or, when it has
+// no 3.x/2.x entry (Ubuntu and other distro namespaces often carry none),
+// the CVSS of the related vulnerabilities, those from the nvd:cpe
+// namespace first.
+func effectiveCVSS(match Match) []Cvss {
+	if hasScore(match.Vulnerability.Cvss) {
+		return match.Vulnerability.Cvss
+	}
+	var nvd, other []Cvss
+	for _, rel := range match.RelatedVulnerabilities {
+		if rel.Namespace == "nvd:cpe" {
+			nvd = append(nvd, rel.Cvss...)
+		} else {
+			other = append(other, rel.Cvss...)
+		}
+	}
+	if related := append(nvd, other...); hasScore(related) {
+		return related
+	}
+	return match.Vulnerability.Cvss
+}
+
+func hasScore(cvss []Cvss) bool {
+	for _, c := range cvss {
+		if strings.HasPrefix(c.Version, "3.") || strings.HasPrefix(c.Version, "2.") {
+			return true
+		}
+	}
+	return false
 }
 
 // preferredCVSS picks the first CVSS 3.x and first CVSS 2.x score;

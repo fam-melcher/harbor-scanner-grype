@@ -181,8 +181,8 @@ func TestMapPrefersCVEOverGHSA(t *testing.T) {
 	if !has("https://github.com/advisories/GHSA-8jgm-h7xq-8rr6") || !has("https://nvd.nist.gov/vuln/detail/CVE-2024-24790") {
 		t.Errorf("links = %v", g.Links)
 	}
-	if g.PreferredCVSS != nil {
-		t.Errorf("no CVSS on the match itself: preferred_cvss must be nil, got %+v", g.PreferredCVSS)
+	if g.PreferredCVSS == nil || g.PreferredCVSS.ScoreV3 == nil {
+		t.Errorf("no CVSS on the match itself: preferred_cvss must come from the related CVE, got %+v", g.PreferredCVSS)
 	}
 }
 
@@ -349,5 +349,92 @@ func TestMapDropsEmptyCWEIDs(t *testing.T) {
 	}
 	if got := findItem(t, rep, "CVE-2026-0005").CweIDs; len(got) != 0 {
 		t.Errorf("cwe_ids = %q, want empty", got)
+	}
+}
+
+func TestMapFallsBackToRelatedCVSS(t *testing.T) {
+	raw, err := os.ReadFile("testdata/grype-related-cvss.json") // excerpt of a real Ubuntu scan
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc Document
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	if len(doc.Matches[0].Vulnerability.Cvss) != 0 {
+		t.Fatal("fixture must have an empty own cvss list")
+	}
+	item := mustMap(t, newTestMapper(), &doc).Vulnerabilities[0]
+	if item.PreferredCVSS == nil || item.PreferredCVSS.ScoreV3 == nil || *item.PreferredCVSS.ScoreV3 != 7.5 {
+		t.Fatalf("preferred_cvss = %+v, want v3 7.5", item.PreferredCVSS)
+	}
+	m, _ := item.VendorAttributes[AttrCVSS].(map[string]map[string]any)
+	found := false
+	for _, e := range m {
+		if e["V3Score"] == 7.5 {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("vendor_attributes CVSS = %v, want a V3Score 7.5 entry", item.VendorAttributes[AttrCVSS])
+	}
+}
+
+func TestEffectiveCVSSPrefersOwnThenNVD(t *testing.T) {
+	score := func(v float64) []Cvss {
+		return []Cvss{{Version: "3.1", Metrics: CvssMetrics{BaseScore: v}}}
+	}
+	rel := func(ns string, v float64) VulnerabilityMetadata {
+		return VulnerabilityMetadata{Namespace: ns, Cvss: score(v)}
+	}
+	own := Match{Vulnerability: Vulnerability{VulnerabilityMetadata: VulnerabilityMetadata{Cvss: score(5)}},
+		RelatedVulnerabilities: []VulnerabilityMetadata{rel("nvd:cpe", 9)}}
+	if got := effectiveCVSS(own); got[0].Metrics.BaseScore != 5 {
+		t.Fatalf("own cvss must win, got %v", got)
+	}
+	fb := Match{RelatedVulnerabilities: []VulnerabilityMetadata{rel("github:x", 4), rel("nvd:cpe", 9)}}
+	if got := effectiveCVSS(fb); got[0].Metrics.BaseScore != 9 {
+		t.Fatalf("nvd:cpe must come first, got %v", got)
+	}
+}
+
+func TestFixStatus(t *testing.T) {
+	cases := []struct{ state, fix, want string }{
+		{"fixed", "1.2.3", "fixed in 1.2.3"},
+		{"fixed", "", "unknown"},
+		{"not-fixed", "", "not fixed"},
+		{"wont-fix", "", "won't fix"},
+		{"unknown", "", "unknown"},
+		{"", "", "unknown"},
+	}
+	for _, c := range cases {
+		if got := fixStatus(c.state, c.fix); got != c.want {
+			t.Errorf("fixStatus(%q,%q) = %q, want %q", c.state, c.fix, got, c.want)
+		}
+	}
+}
+
+func TestStatusFromFixGate(t *testing.T) {
+	doc := loadFixture(t)
+	on := mustMap(t, newTestMapper(), doc)
+	changed := false
+	for _, it := range on.Vulnerabilities {
+		if it.Status == "" {
+			t.Errorf("%s: empty status with StatusFromFix on", it.ID)
+		}
+		if (it.FixVersion != "") != (it.Status == "fixed in "+it.FixVersion) {
+			t.Errorf("%s: status %q does not follow fix version %q", it.ID, it.Status, it.FixVersion)
+		}
+		changed = true
+	}
+	if !changed {
+		t.Fatal("no items")
+	}
+	m := newTestMapper()
+	m.Options.StatusFromFix = false
+	for _, it := range mustMap(t, m, doc).Vulnerabilities {
+		if it.Status != "" {
+			t.Errorf("%s: status %q with StatusFromFix off", it.ID, it.Status)
+		}
 	}
 }
