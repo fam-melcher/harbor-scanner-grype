@@ -1,7 +1,7 @@
 # Fork notes
 
 This is a fork of [TechPrototyper/harbor-scanner-grype](https://github.com/TechPrototyper/harbor-scanner-grype)
-at commit `50c86a8`. It carries three behavioural patches, a pinned image build, and nothing else.
+at commit `50c86a8`. It carries four behavioural patches, a pinned image build, and nothing else.
 
 ## Patches
 
@@ -18,6 +18,18 @@ at commit `50c86a8`. It carries three behavioural patches, a pinned image build,
 3. **Live DB timestamp.** `harbor.scanner-adapter/vulnerability-database-updated-at` in the
    metadata endpoint reports the current DB build time, refreshed after each successful update,
    instead of the value read at startup.
+4. **Optional Syft cataloging.** By default Grype (through its embedded Syft) drops binaries whose
+   files are owned by an OS package (`package.exclude-binary-overlap-by-ownership`), so e.g. a Go
+   binary shipped by an Alpine package (`/usr/bin/tz` from the `tz` package) yields no Go stdlib
+   findings. Grype has no setting for this, so with `SCANNER_SYFT_INCLUDE_OWNED_BINARIES=true`
+   the adapter runs `syft registry:<ref> -o syft-json=<tmp>` with
+   `SYFT_PACKAGE_EXCLUDE_BINARY_OVERLAP_BY_OWNERSHIP=false`, then `grype sbom:<tmp>`. Registry
+   credentials and TLS/HTTP options reach Syft only via `SYFT_REGISTRY_*` environment variables;
+   the SBOM temp file is 0600 and always removed. Both steps hold one scan slot under one timeout.
+   Syft's `golang.capture-symbols` (`SYFT_GOLANG_CAPTURE_SYMBOLS`, Syft 1.57) is deliberately not
+   enabled: with symbols, Grype matches Go findings per function and drops stdlib/x/sys findings the
+   binary does not call (verified on `tz`: 3 findings without symbols, 0 with `extended-stdlib`).
+   Default off: behaviour is unchanged.
 
-The Dockerfile builds with Go 1.26 on a distroless nonroot base and pins Grype to a release;
+The Dockerfile builds with Go 1.26 on a distroless nonroot base and pins Grype and Syft to releases;
 `.github/workflows/image.yml` publishes a signed multi-arch image to GHCR on `v*` tags.
