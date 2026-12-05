@@ -55,6 +55,11 @@ type CLIOptions struct {
 	InsecureSkipTLS bool          // GRYPE_REGISTRY_INSECURE_SKIP_TLS_VERIFY
 	UseHTTP         bool          // GRYPE_REGISTRY_INSECURE_USE_HTTP
 	DBAutoUpdate    bool          // GRYPE_DB_AUTO_UPDATE (default false: DB is refreshed by the container/cron, not per scan)
+
+	// SyftIncludeOwned catalogs the image with Syft first, keeping binaries
+	// whose files are owned by an OS package, and scans the resulting SBOM.
+	SyftIncludeOwned bool
+	SyftPath         string // syft binary, default "syft"
 }
 
 // CLIRunner shells out to the grype binary.
@@ -67,6 +72,9 @@ type CLIRunner struct {
 func NewCLIRunner(opts CLIOptions) *CLIRunner {
 	if opts.Path == "" {
 		opts.Path = "grype"
+	}
+	if opts.SyftPath == "" {
+		opts.SyftPath = "syft"
 	}
 	if opts.Timeout <= 0 {
 		opts.Timeout = 5 * time.Minute
@@ -91,6 +99,19 @@ const (
 	EnvInsecureHTTP    = "GRYPE_REGISTRY_INSECURE_USE_HTTP"
 	EnvDBAutoUpdate    = "GRYPE_DB_AUTO_UPDATE"
 	EnvCheckAppUpdate  = "GRYPE_CHECK_FOR_APP_UPDATE"
+)
+
+// Environment variable names understood by syft (cmd/syft/internal/options
+// registry.go and the SYFT_ prefix mapping of config keys).
+const (
+	EnvSyftAuthAuthority   = "SYFT_REGISTRY_AUTH_AUTHORITY"
+	EnvSyftAuthUsername    = "SYFT_REGISTRY_AUTH_USERNAME"
+	EnvSyftAuthPassword    = "SYFT_REGISTRY_AUTH_PASSWORD"
+	EnvSyftAuthToken       = "SYFT_REGISTRY_AUTH_TOKEN"
+	EnvSyftInsecureSkipTLS = "SYFT_REGISTRY_INSECURE_SKIP_TLS_VERIFY"
+	EnvSyftInsecureHTTP    = "SYFT_REGISTRY_INSECURE_USE_HTTP"
+	EnvSyftCheckAppUpdate  = "SYFT_CHECK_FOR_APP_UPDATE"
+	EnvSyftExcludeOverlap  = "SYFT_PACKAGE_EXCLUDE_BINARY_OVERLAP_BY_OWNERSHIP"
 )
 
 // registryParts returns the registry host (scheme and path stripped) and
@@ -135,37 +156,88 @@ func (r *CLIRunner) BuildCommand(req harbor.ScanRequest) (Command, error) {
 	if err != nil {
 		return Command{}, err
 	}
-	cmd := Command{Args: []string{"registry:" + ref, "-o", "json"}}
-	env := []string{
-		EnvAuthAuthority + "=" + host,
+	reg, err := r.registryEnv(req, host, regEnvNames{
+		authority: EnvAuthAuthority, username: EnvAuthUsername, password: EnvAuthPassword,
+		token: EnvAuthToken, skipTLS: EnvInsecureSkipTLS, http: EnvInsecureHTTP,
+	})
+	if err != nil {
+		return Command{}, err
+	}
+	env := append(r.grypeBaseEnv(), reg...)
+	return Command{Args: []string{"registry:" + ref, "-o", "json"}, Env: env}, nil
+}
+
+// grypeBaseEnv is the registry-independent grype environment.
+func (r *CLIRunner) grypeBaseEnv() []string {
+	return []string{
 		EnvDBAutoUpdate + "=" + strconv.FormatBool(r.Opts.DBAutoUpdate),
 		EnvCheckAppUpdate + "=false",
 	}
+}
+
+// BuildSBOMCommand is the grype call for a Syft SBOM file: no registry
+// access, so no credentials in its environment.
+func (r *CLIRunner) BuildSBOMCommand(sbomPath string) Command {
+	return Command{Args: []string{"sbom:" + sbomPath, "-o", "json"}, Env: r.grypeBaseEnv()}
+}
+
+// BuildSyftCommand turns a scan request into the syft call that writes a
+// syft-json SBOM to sbomPath. Registry credentials and TLS options are
+// translated to Syft's SYFT_REGISTRY_* names and passed only via env.
+func (r *CLIRunner) BuildSyftCommand(req harbor.ScanRequest, sbomPath string) (Command, error) {
+	host, ref, err := registryParts(req)
+	if err != nil {
+		return Command{}, err
+	}
+	reg, err := r.registryEnv(req, host, regEnvNames{
+		authority: EnvSyftAuthAuthority, username: EnvSyftAuthUsername, password: EnvSyftAuthPassword,
+		token: EnvSyftAuthToken, skipTLS: EnvSyftInsecureSkipTLS, http: EnvSyftInsecureHTTP,
+	})
+	if err != nil {
+		return Command{}, err
+	}
+	env := []string{
+		EnvSyftExcludeOverlap + "=false",
+		EnvSyftCheckAppUpdate + "=false",
+	}
+	return Command{
+		Args: []string{"registry:" + ref, "-o", "syft-json=" + sbomPath},
+		Env:  append(env, reg...),
+	}, nil
+}
+
+// regEnvNames names the registry env variables of one tool.
+type regEnvNames struct{ authority, username, password, token, skipTLS, http string }
+
+// registryEnv translates the request's authorization and the TLS/HTTP
+// options into env entries using the given names. An empty Authorization is
+// allowed (anonymous pull). Any other scheme is an error.
+func (r *CLIRunner) registryEnv(req harbor.ScanRequest, host string, n regEnvNames) ([]string, error) {
+	env := []string{n.authority + "=" + host}
 	switch scheme, credential := splitAuth(req.Registry.Authorization); strings.ToLower(scheme) {
 	case "": // anonymous pull, no credential env
 	case "basic":
 		userPass, err := base64.StdEncoding.DecodeString(credential)
 		if err != nil {
-			return Command{}, fmt.Errorf("scan request: invalid Basic credential: %w", err)
+			return nil, fmt.Errorf("scan request: invalid Basic credential: %w", err)
 		}
 		user, pass, ok := strings.Cut(string(userPass), ":")
 		if !ok {
-			return Command{}, errors.New("scan request: Basic credential must be <user>:<password>")
+			return nil, errors.New("scan request: Basic credential must be <user>:<password>")
 		}
-		env = append(env, EnvAuthUsername+"="+user, EnvAuthPassword+"="+pass)
+		env = append(env, n.username+"="+user, n.password+"="+pass)
 	case "bearer":
-		env = append(env, EnvAuthToken+"="+credential)
+		env = append(env, n.token+"="+credential)
 	default:
-		return Command{}, fmt.Errorf("scan request: unsupported authorization scheme %q", scheme)
+		return nil, fmt.Errorf("scan request: unsupported authorization scheme %q", scheme)
 	}
 	if r.Opts.InsecureSkipTLS {
-		env = append(env, EnvInsecureSkipTLS+"=true")
+		env = append(env, n.skipTLS+"=true")
 	}
 	if r.Opts.UseHTTP {
-		env = append(env, EnvInsecureHTTP+"=true")
+		env = append(env, n.http+"=true")
 	}
-	cmd.Env = env
-	return cmd, nil
+	return env, nil
 }
 
 // splitAuth splits an HTTP Authorization header value into its scheme and
@@ -177,10 +249,27 @@ func splitAuth(auth string) (scheme, credential string) {
 	return auth, ""
 }
 
-// Scan runs grype with a timeout (Opts.Timeout) and parses the JSON.
+// Scan runs grype (after syft, if SyftIncludeOwned) under one timeout
+// (Opts.Timeout) and parses the JSON.
 func (r *CLIRunner) Scan(ctx context.Context, req harbor.ScanRequest) (*Document, error) {
-	cmd, err := r.BuildCommand(req)
-	if err != nil {
+	var cmd Command
+	var syft Command
+	var sbomPath string
+	var err error
+	if r.Opts.SyftIncludeOwned {
+		var f *os.File
+		f, err = os.CreateTemp("", "harbor-syft-*.json") // 0600
+		if err != nil {
+			return nil, fmt.Errorf("syft scan: temp file: %w", err)
+		}
+		sbomPath = f.Name()
+		_ = f.Close()
+		defer os.Remove(sbomPath)
+		if syft, err = r.BuildSyftCommand(req, sbomPath); err != nil {
+			return nil, err
+		}
+		cmd = r.BuildSBOMCommand(sbomPath)
+	} else if cmd, err = r.BuildCommand(req); err != nil {
 		return nil, err
 	}
 	scanCtx := ctx
@@ -188,6 +277,11 @@ func (r *CLIRunner) Scan(ctx context.Context, req harbor.ScanRequest) (*Document
 		var cancel context.CancelFunc
 		scanCtx, cancel = context.WithTimeout(ctx, r.Opts.Timeout)
 		defer cancel()
+	}
+	if sbomPath != "" {
+		if _, err := r.Exec.Run(scanCtx, r.Opts.SyftPath, syft.Args, syft.Env); err != nil {
+			return nil, fmt.Errorf("syft catalog: %w", err)
+		}
 	}
 	out, err := r.Exec.Run(scanCtx, r.Opts.Path, cmd.Args, cmd.Env)
 	if err != nil {
