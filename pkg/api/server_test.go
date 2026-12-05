@@ -23,6 +23,17 @@ type fakeRunner struct {
 	err     error
 	release chan struct{} // if non-nil, Scan blocks until closed
 	version string
+	sbom    []byte
+	sbomErr error
+	sbomReq []string // media types requested
+	mu      sync.Mutex
+}
+
+func (f *fakeRunner) SBOM(ctx context.Context, req harbor.ScanRequest, mediaType string) ([]byte, error) {
+	f.mu.Lock()
+	f.sbomReq = append(f.sbomReq, mediaType)
+	f.mu.Unlock()
+	return f.sbom, f.sbomErr
 }
 
 func (f *fakeRunner) Scan(ctx context.Context, req harbor.ScanRequest) (*grype.Document, error) {

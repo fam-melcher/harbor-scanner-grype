@@ -176,3 +176,16 @@ func TestConcurrentAccessIsSafe(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestSetResultStoresSBOMs(t *testing.T) {
+	s := NewMemoryStore()
+	j, _ := s.Create(harbor.ScanRequest{})
+	sb := map[string]*harbor.SBOMReport{"application/spdx+json": {MediaType: "application/spdx+json"}}
+	if err := s.SetResult(j.ID, nil, sb); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := s.Get(j.ID)
+	if got.Status != StatusFinished || got.Report != nil || got.SBOMs["application/spdx+json"] == nil {
+		t.Fatalf("job = %+v", got)
+	}
+}

@@ -3,7 +3,10 @@
 // specific to Grype; it is the contract Harbor speaks to every adapter.
 package harbor
 
-import "time"
+import (
+	"encoding/json"
+	"time"
+)
 
 // MIME types Harbor and the adapter exchange.
 const (
@@ -15,6 +18,11 @@ const (
 	// compatibility. Both share the same JSON shape (ScanReport).
 	MimeTypeSecurityVulnReport = "application/vnd.security.vulnerability.report; version=1.1"
 	MimeTypeLegacyVulnReport   = "application/vnd.scanner.adapter.vuln.report.harbor+json; version=1.0"
+	// SBOM report (pluggable scanner spec v1.2).
+	MimeTypeSBOMReport = "application/vnd.security.sbom.report+json; version=1.0"
+	// SBOM formats Harbor may request via sbom_media_type.
+	MediaTypeSPDX      = "application/spdx+json"
+	MediaTypeCycloneDX = "application/vnd.cyclonedx+json"
 	// Envelope types.
 	MimeTypeMetadata     = "application/vnd.scanner.adapter.metadata+json; version=1.0"
 	MimeTypeScanResponse = "application/vnd.scanner.adapter.scan.response+json; version=1.0"
@@ -68,10 +76,30 @@ type Artifact struct {
 	MimeType   string `json:"mime_type,omitempty"`
 }
 
-// ScanRequest is the body of POST /api/v1/scan.
+// Capability types (spec v1.2).
+const (
+	CapabilityVulnerability = "vulnerability"
+	CapabilitySBOM          = "sbom"
+)
+
+// RequestedCapability is one entry of enabled_capabilities in a scan request.
+type RequestedCapability struct {
+	Type              string            `json:"type"`
+	ProducesMimeTypes []string          `json:"produces_mime_types,omitempty"`
+	Parameters        *CapabilityParams `json:"parameters,omitempty"`
+}
+
+// CapabilityParams are the extra parameters of a requested capability.
+type CapabilityParams struct {
+	SBOMMediaTypes []string `json:"sbom_media_types,omitempty"`
+}
+
+// ScanRequest is the body of POST /api/v1/scan. EnabledCapabilities is
+// absent in requests from Harbor versions before 2.11 (vulnerability only).
 type ScanRequest struct {
-	Registry Registry `json:"registry"`
-	Artifact Artifact `json:"artifact"`
+	Registry            Registry              `json:"registry"`
+	Artifact            Artifact              `json:"artifact"`
+	EnabledCapabilities []RequestedCapability `json:"enabled_capabilities,omitempty"`
 }
 
 // ScanResponse is the body of the 202 answer to POST /api/v1/scan.
@@ -89,8 +117,15 @@ type Scanner struct {
 // Capability advertises which artifact types can be turned into which
 // report types.
 type Capability struct {
-	ConsumesMimeTypes []string `json:"consumes_mime_types"`
-	ProducesMimeTypes []string `json:"produces_mime_types"`
+	Type                 string           `json:"type,omitempty"`
+	ConsumesMimeTypes    []string         `json:"consumes_mime_types"`
+	ProducesMimeTypes    []string         `json:"produces_mime_types"`
+	AdditionalAttributes *CapabilityAttrs `json:"additional_attributes,omitempty"`
+}
+
+// CapabilityAttrs lists the SBOM formats an sbom capability can produce.
+type CapabilityAttrs struct {
+	SBOMMediaTypes []string `json:"sbom_media_types,omitempty"`
 }
 
 // ScannerAdapterMetadata is the body of GET /api/v1/metadata.
@@ -135,6 +170,7 @@ type VulnerabilityItem struct {
 	Layer            *Layer         `json:"layer,omitempty"`
 	PreferredCVSS    *CVSSDetails   `json:"preferred_cvss,omitempty"`
 	CweIDs           []string       `json:"cwe_ids,omitempty"`
+	Status           string         `json:"status,omitempty"`
 	VendorAttributes map[string]any `json:"vendor_attributes,omitempty"`
 }
 
@@ -156,4 +192,15 @@ type Error struct {
 // ErrorResponse wraps Error as the spec requires: {"error": {"message": ...}}.
 type ErrorResponse struct {
 	Error Error `json:"error"`
+}
+
+// SBOMReport is the body of GET /api/v1/scan/{id}/report for
+// MimeTypeSBOMReport. Harbor reads scanner, media_type and sbom (an
+// object); the rest is informational.
+type SBOMReport struct {
+	GeneratedAt time.Time       `json:"generated_at"`
+	Artifact    Artifact        `json:"artifact"`
+	Scanner     Scanner         `json:"scanner"`
+	MediaType   string          `json:"media_type"`
+	SBOM        json.RawMessage `json:"sbom"`
 }
