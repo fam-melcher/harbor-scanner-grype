@@ -1,7 +1,7 @@
 # Fork notes
 
 This is a fork of [TechPrototyper/harbor-scanner-grype](https://github.com/TechPrototyper/harbor-scanner-grype)
-at commit `50c86a8`. It carries four behavioural patches, three report-mapping fixes for upstream bugs, a pinned
+at commit `50c86a8`. It carries five behavioural patches, four report-mapping fixes for upstream bugs, a pinned
 image build, and nothing else.
 
 ## Patches
@@ -31,10 +31,28 @@ image build, and nothing else.
    enabled: with symbols, Grype matches Go findings per function and drops stdlib/x/sys findings the
    binary does not call (verified on `tz`: 3 findings without symbols, 0 with `extended-stdlib`).
    Default off: behaviour is unchanged.
+5. **Fix state in `status`** (v0.4.0, `SCANNER_STATUS_FROM_FIX`, default on). Harbor 2.15 stores each
+   finding once per (cve_id, scanner, package, package_version) and, on a later scan, updates the
+   record only when `severity` or `status` changed (`src/pkg/scan/postprocessors/report_converters.go`).
+   A fix that appears later, or a corrected fix version, therefore never reaches Harbor while the
+   severity stays the same. The adapter sets each item's `status` from Grype's fix info, which changes
+   whenever the fix state or the selected fix version does: `fixed in <version>` (state `fixed` with a
+   selected version), `not fixed`, `won't fix`, otherwise `unknown`. Harbor shows it in the Status column.
+6. **SBOM generation** (v0.4.0, `SCANNER_SBOM_ENABLED`, default on). Implements the `sbom` capability of
+   the pluggable scanner spec v1.2 for Harbor 2.11+ ("Generate SBOM"). Metadata lists a `vulnerability`
+   and an `sbom` capability (produces `application/vnd.security.sbom.report+json; version=1.0`,
+   `additional_attributes.sbom_media_types` = SPDX and CycloneDX JSON). A scan request may enable
+   `vulnerability`, `sbom` (`parameters.sbom_media_types`), or both; without `enabled_capabilities` it
+   is a vulnerability scan. SBOMs come from `syft registry:<ref> -o spdx-json|cyclonedx-json=<tmp>` with
+   the same registry env, 0600 temp file, scan slot and timeout as the Syft mode; with
+   `SCANNER_SYFT_INCLUDE_OWNED_BINARIES=true` the same owned-binary setting applies. The report is
+   fetched with `Accept: application/vnd.security.sbom.report+json; version=1.0` and
+   `?sbom_media_type=<type>` and is `{generated_at, artifact, scanner, media_type, sbom}`.
+   Harbor itself currently only asks for SPDX.
 
 ## Upstream bugs fixed
 
-Report-mapping bugs in `pkg/grype/mapper.go`, present upstream, fixed here (v0.3.0):
+Report-mapping bugs in `pkg/grype/mapper.go`, present upstream, fixed here (v0.3.0, item 4 in v0.4.0):
 
 1. **Wrong fix version.** Upstream reports the first `fix.versions` entry, which is the oldest
    branch's fix: a Java 21 `openjdk` package showed 17.0.21.1. The adapter now evaluates
@@ -46,6 +64,10 @@ Report-mapping bugs in `pkg/grype/mapper.go`, present upstream, fixed here (v0.3
    (Trivy's `{source: {V3Score, V3Vector, V2Score, V2Vector}}`), not from `preferred_cvss`. Both
    are now written.
 3. **Empty CWE IDs.** A vulnerability without CWE produced `cwe_ids: [""]`; empty IDs are dropped.
+4. **Missing CVSS on distro findings.** Distro namespaces such as `ubuntu:distro:ubuntu:26.04` have an
+   empty `vulnerability.cvss`; the score sits in `relatedVulnerabilities[]`. When a finding has no
+   3.x/2.x score of its own, `preferred_cvss` and `vendor_attributes.CVSS` now fall back to the related
+   vulnerabilities' CVSS, the `nvd:cpe` namespace first (v0.4.0).
 
 The Dockerfile builds with Go 1.26 on a distroless nonroot base and pins Grype and Syft to releases;
 `.github/workflows/image.yml` publishes a signed multi-arch image to GHCR on `v*` tags.

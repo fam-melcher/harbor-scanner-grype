@@ -105,7 +105,9 @@ Everything is an environment variable.
 | `SCANNER_GRYPE_DB_UPDATE_INTERVAL` | `6h` | run `grype db update` in-process this often, and once at startup if no DB is present (`0` = never update periodically). Scans wait while an update runs |
 | `SCANNER_MAX_CONCURRENT` | `2` | maximum parallel grype scan processes (>= 1); further jobs stay pending until a slot frees |
 | `SCANNER_SYFT_INCLUDE_OWNED_BINARIES` | `false` | catalog with Syft first so binaries owned by an OS package (e.g. a Go binary shipped by an Alpine package) are scanned too, then run `grype sbom:`. Both steps share one scan slot and the scan timeout |
-| `SCANNER_SYFT_PATH` | `syft` | path to the syft binary (only used when the option above is on) |
+| `SCANNER_SYFT_PATH` | `syft` | path to the syft binary (used for SBOM generation and the option above) |
+| `SCANNER_STATUS_FROM_FIX` | `true` | set each finding's `status` from Grype's fix info (`fixed in <version>`, `not fixed`, `won't fix`, `unknown`) so fix changes reach Harbor on rescans, see FORK.md |
+| `SCANNER_SBOM_ENABLED` | `true` | advertise the `sbom` capability and generate SPDX / CycloneDX SBOMs with Syft (Harbor 2.11+ "Generate SBOM") |
 
 Registry credentials arrive per request from Harbor and are passed to the `grype` child process
 through its environment only. They are never written to disk or logged.
