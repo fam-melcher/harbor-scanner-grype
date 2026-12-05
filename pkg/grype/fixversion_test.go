@@ -1,0 +1,90 @@
+package grype
+
+import "testing"
+
+const (
+	jdkConstraint = ">= 12, < 17.0.21.1||>= 18, < 21.0.13.1||>= 22, < 25.0.5.1||>= 26, < 27.0.1.1 (jvm)"
+	jreConstraint = "< 1.8.0_513||>= 1.9, < 8.0.513||>= 12, < 17.0.21.1||>= 18, < 21.0.13.1||>= 22, < 25.0.5.1||>= 26, < 27.0.1.1||>= 9, < 11.0.33.1 (jvm)"
+)
+
+var (
+	jdkFixes = []string{"17.0.21.1", "21.0.13.1", "25.0.5.1", "27.0.1.1"}
+	jreFixes = []string{"1.8.0_513", "8.0.513", "11.0.33.1", "17.0.21.1", "21.0.13.1", "25.0.5.1", "27.0.1.1"}
+)
+
+func TestSelectFixVersion(t *testing.T) {
+	tests := []struct {
+		name        string
+		installed   string
+		fixes       []string
+		constraints []string
+		want        string
+	}{
+		{"java 21 LTS build", "21.0.13+9-LTS", jdkFixes, []string{jdkConstraint}, "21.0.13.1"},
+		{"java 17", "17.0.21", jdkFixes, []string{jdkConstraint}, "17.0.21.1"},
+		{"java 25", "25.0.5+9", jdkFixes, []string{jdkConstraint}, "25.0.5.1"},
+		{"second list, java 21", "21.0.13+9-LTS", jreFixes, []string{jreConstraint}, "21.0.13.1"},
+		{"java 8 by constraint", "1.8.0_512", jreFixes, []string{jreConstraint}, "1.8.0_513"},
+		{"java 8 new scheme", "8.0.512", jreFixes, []string{jreConstraint}, "8.0.513"},
+		{"java 11", "11.0.32", jreFixes, []string{jreConstraint}, "11.0.33.1"},
+		{"no constraint, same branch", "21.0.13+9-LTS", jdkFixes, nil, "21.0.13.1"},
+		{"unparsable constraint, same branch", "21.0.13+9-LTS", jdkFixes, []string{"garbage ~~ ??"}, "21.0.13.1"},
+		{"unparsable bound", "21.0.13", jdkFixes, []string{">= x y, < 21.0.13.1"}, "21.0.13.1"},
+		{"no segment matches, same branch", "19.0.1", []string{"17.0.1", "19.0.2", "21.0.1"}, []string{">= 1, < 2"}, "19.0.2"},
+		{"no branch match falls back to first", "30.0.0", jdkFixes, []string{jdkConstraint}, "17.0.21.1"},
+		{"already fixed branch skips lower fixes", "21.0.14", jdkFixes, nil, "17.0.21.1"},
+		{"single entry", "1.2.13-r1", []string{"1.3.1"}, []string{"< 1.3.1"}, "1.3.1"},
+		{"single entry, other branch", "9.9.9", []string{"1.0.0"}, nil, "1.0.0"},
+		{"empty list", "1.0", nil, nil, ""},
+		{"no installed version", "", jdkFixes, []string{jdkConstraint}, "17.0.21.1"},
+		{"apk", "3.5.9-r0", []string{"3.5.10-r0"}, []string{"< 3.5.10-r0"}, "3.5.10-r0"},
+		{"apk two branches", "3.5.9-r0", []string{"3.4.12-r0", "3.5.10-r0"}, []string{"< 3.4.12-r0||>= 3.5, < 3.5.10-r0"}, "3.5.10-r0"},
+		{"apk two branches, no constraint", "3.5.9-r0", []string{"3.4.12-r0", "3.5.10-r0"}, nil, "3.5.10-r0"},
+		{"constraint with upper bound not in list", "21.0.13", []string{"17.0.21.1", "21.0.14"}, []string{">= 18, < 21.0.13.1"}, "21.0.14"},
+		{"inclusive upper bound is not a fix", "2.0.0", []string{"1.5.0", "2.0.1"}, []string{">= 2, <= 2.0.0"}, "2.0.1"},
+		{"later constraint used", "21.0.13", jdkFixes, []string{"", jdkConstraint}, "21.0.13.1"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := selectFixVersion(tc.installed, tc.fixes, tc.constraints); got != tc.want {
+				t.Errorf("selectFixVersion(%q) = %q, want %q", tc.installed, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestCompareVersions(t *testing.T) {
+	tests := []struct {
+		a, b string
+		want int
+	}{
+		{"21.0.13+9-LTS", "21.0.13.1", -1},
+		{"21.0.13+9-LTS", "18", 1},
+		{"21.0.13+9-LTS", "21.0.13+9", 0},
+		{"21.0.13-LTS", "21.0.13.1", -1},
+		{"1.8.0_512", "1.8.0_513", -1},
+		{"1.9", "1.10", -1},
+		{"1.0", "1.0.0", 0},
+		{"3.5.9-r0", "3.5.10-r0", -1},
+		{"3.5.10-r1", "3.5.10-r0", 1},
+		{"1:1.0", "2.0", 1},
+		{"v1.2.3", "1.2.3", 0},
+	}
+	for _, tc := range tests {
+		got := compareVersions(tc.a, tc.b)
+		if got != tc.want {
+			t.Errorf("compareVersions(%q,%q) = %d, want %d", tc.a, tc.b, got, tc.want)
+		}
+		if back := compareVersions(tc.b, tc.a); back != -tc.want {
+			t.Errorf("compareVersions(%q,%q) = %d, want %d (antisymmetry)", tc.b, tc.a, back, -tc.want)
+		}
+	}
+}
+
+func TestFixFromConstraintParsing(t *testing.T) {
+	for _, c := range []string{"", "   ", "(jvm)", "< ", ">= 1,", "none"} {
+		if v, ok := fixFromConstraint("1.0", []string{"1.1", "2.0"}, c); ok {
+			t.Errorf("constraint %q must not yield %q", c, v)
+		}
+	}
+}
