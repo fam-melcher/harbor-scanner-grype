@@ -312,3 +312,25 @@ func TestMapCVSSVendorAttribute(t *testing.T) {
 		t.Error("no CVSS data must not produce the attribute")
 	}
 }
+
+func TestMapDropsEmptyCWEIDs(t *testing.T) {
+	doc := &Document{Matches: []Match{{
+		Vulnerability: Vulnerability{VulnerabilityMetadata: VulnerabilityMetadata{
+			ID: "CVE-2026-0004", Severity: "Low",
+			CWEs: []CWE{{ID: ""}, {ID: "CWE-79"}, {ID: ""}},
+		}},
+		Artifact: Package{Name: "p", Version: "1"},
+	}, {
+		Vulnerability: Vulnerability{VulnerabilityMetadata: VulnerabilityMetadata{
+			ID: "CVE-2026-0005", Severity: "Low", CWEs: []CWE{{ID: ""}},
+		}},
+		Artifact: Package{Name: "q", Version: "1"},
+	}}}
+	rep := mustMap(t, newTestMapper(), doc)
+	if got := findItem(t, rep, "CVE-2026-0004").CweIDs; len(got) != 1 || got[0] != "CWE-79" {
+		t.Errorf("cwe_ids = %q", got)
+	}
+	if got := findItem(t, rep, "CVE-2026-0005").CweIDs; len(got) != 0 {
+		t.Errorf("cwe_ids = %q, want empty", got)
+	}
+}

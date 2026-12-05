@@ -51,7 +51,7 @@ const (
 //   - preferred_cvss from the first CVSS 3.x and first CVSS 2.x entry
 //   - vendor_attributes["CVSS"] in Trivy's shape, which Harbor's portal
 //     renders in its CVSS3 column
-//   - cwe_ids from cwes
+//   - cwe_ids from cwes, empty IDs dropped
 //   - report.Severity = highest item severity, SevUnknown if no items
 //   - items sorted by severity (desc), then id (asc), then package
 func (m *Mapper) Map(doc *Document, artifact harbor.Artifact) *harbor.ScanReport {
@@ -251,7 +251,9 @@ func preferredCVSS(cvss []Cvss) *harbor.CVSSDetails {
 func cweIDs(cwes []CWE) []string {
 	ids := make([]string, 0, len(cwes))
 	for _, c := range cwes {
-		ids = append(ids, c.ID)
+		if c.ID != "" {
+			ids = append(ids, c.ID)
+		}
 	}
 	return ids
 }
