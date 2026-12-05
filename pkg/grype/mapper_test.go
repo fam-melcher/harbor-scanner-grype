@@ -438,3 +438,93 @@ func TestStatusFromFixGate(t *testing.T) {
 		}
 	}
 }
+
+func loadDistroFixture(t *testing.T) *Document {
+	t.Helper()
+	raw, err := os.ReadFile("testdata/grype-distro.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc Document
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	return &doc
+}
+
+// Cut from real Grype output: distro namespaces have an empty own description.
+func TestMapDescriptionFallsBackToRelated(t *testing.T) {
+	rep := mustMap(t, newTestMapper(), loadDistroFixture(t))
+	for _, id := range []string{"CVE-2026-4738", "CVE-2026-121758"} {
+		if d := findItem(t, rep, id).Description; d == "" {
+			t.Errorf("%s: description must come from the related nvd:cpe entry", id)
+		}
+	}
+	if d := findItem(t, rep, "CVE-2026-107364").Description; d != "" {
+		t.Errorf("no description anywhere must stay empty, got %q", d)
+	}
+}
+
+func TestEffectiveDescriptionOrder(t *testing.T) {
+	m := Match{
+		Vulnerability: Vulnerability{VulnerabilityMetadata: VulnerabilityMetadata{Description: "own"}},
+		RelatedVulnerabilities: []VulnerabilityMetadata{
+			{Namespace: "github:x", Description: "gh"}, {Namespace: "nvd:cpe", Description: "nvd"},
+		},
+	}
+	if got := effectiveDescription(m); got != "own" {
+		t.Errorf("own wins, got %q", got)
+	}
+	m.Vulnerability.Description = " "
+	if got := effectiveDescription(m); got != "nvd" {
+		t.Errorf("nvd:cpe preferred, got %q", got)
+	}
+	m.RelatedVulnerabilities = m.RelatedVulnerabilities[:1]
+	if got := effectiveDescription(m); got != "gh" {
+		t.Errorf("any non-empty as last resort, got %q", got)
+	}
+}
+
+func TestCVSSSourceKey(t *testing.T) {
+	for in, want := range map[string]string{
+		"134c704f-9b21-4f2e-91b3-4a467353bcc0": "cisa-adp",
+		"3FF69D7A-14F2-4F67-A097-88DEE7810D18": "cna",
+		"":                                     "nvd",
+		"nvd@nist.gov":                         "nvd",
+		"secalert_us@oracle.com":               "oracle",
+		"secalert@redhat.com":                  "redhat",
+		"security@ubuntu.com":                  "ubuntu",
+		"cve_disclosure@tech.gov.sg":           "govtech-sg",
+		"security-advisories@github.com":       "github",
+		"cvd@cert.pl":                          "cert",
+		"psirt@example.co.uk":                  "example",
+		"someone@sub.vendor.com":               "vendor",
+	} {
+		if got := cvssSourceKey(in); got != want {
+			t.Errorf("cvssSourceKey(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestTrivyCVSSKeepsFirstOnKeyCollision(t *testing.T) {
+	got := trivyCVSS([]Cvss{
+		{Source: "3ff69d7a-14f2-4f67-a097-88dee7810d18", Version: "3.1", Vector: "first", Metrics: CvssMetrics{BaseScore: 5}},
+		{Source: "56096609-bc02-44d5-8c89-cc887c27f7bb", Version: "3.1", Vector: "second", Metrics: CvssMetrics{BaseScore: 9}},
+		{Source: "56096609-bc02-44d5-8c89-cc887c27f7bb", Version: "2.0", Vector: "v2", Metrics: CvssMetrics{BaseScore: 9}},
+	})
+	if len(got) != 1 || got["cna"]["V3Score"] != 5.0 || got["cna"]["V2Score"] != nil {
+		t.Errorf("first source must keep the key: %v", got)
+	}
+}
+
+// Harbor 2.15.4 has no CVSS v4 field; a v4-only finding gets no score and
+// its v4 score must not leak into the v3 fields.
+func TestMapV4OnlyHasNoScore(t *testing.T) {
+	it := findItem(t, mustMap(t, newTestMapper(), loadDistroFixture(t)), "CVE-2026-4738")
+	if it.PreferredCVSS != nil {
+		t.Errorf("v4 must not fill v3/v2: %+v", it.PreferredCVSS)
+	}
+	if _, has := it.VendorAttributes[AttrCVSS]; has {
+		t.Errorf("v4-only must not produce CVSS vendor attribute: %v", it.VendorAttributes[AttrCVSS])
+	}
+}
