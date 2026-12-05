@@ -1,7 +1,7 @@
 # Fork notes
 
 This is a fork of [TechPrototyper/harbor-scanner-grype](https://github.com/TechPrototyper/harbor-scanner-grype)
-at commit `50c86a8`. It carries five behavioural patches, four report-mapping fixes for upstream bugs, a pinned
+at commit `50c86a8`. It carries five behavioural patches, six report-mapping fixes for upstream bugs, a pinned
 image build, and nothing else.
 
 ## Patches
@@ -68,6 +68,21 @@ Report-mapping bugs in `pkg/grype/mapper.go`, present upstream, fixed here (v0.3
    empty `vulnerability.cvss`; the score sits in `relatedVulnerabilities[]`. When a finding has no
    3.x/2.x score of its own, `preferred_cvss` and `vendor_attributes.CVSS` now fall back to the related
    vulnerabilities' CVSS, the `nvd:cpe` namespace first (v0.4.0).
+5. **Empty descriptions on distro findings** (v0.5.0). Distro namespaces (`alpine:distro`,
+   `ubuntu:distro`) have an empty `vulnerability.description`; the text is in
+   `relatedVulnerabilities[]`. The description now falls back to the related one, `nvd:cpe` first,
+   then any non-empty.
+6. **Readable CVSS source keys** (v0.5.0). Harbor prints each key of `vendor_attributes.CVSS` in the
+   CVSS3 column. A small table maps known sources (`134c704f-9b21-4f2e-91b3-4a467353bcc0` to
+   `cisa-adp`, `nvd@nist.gov` or empty to `nvd`, `secalert_us@oracle.com` to `oracle`,
+   `secalert@redhat.com` to `redhat`, `security@ubuntu.com` to `ubuntu`,
+   `cve_disclosure@tech.gov.sg` to `govtech-sg`, `security-advisories@github.com` to `github`,
+   `cve@mitre.org` to `mitre`, `disclosure@vulncheck.com` to `vulncheck`); other UUIDs are `cna`;
+   other e-mail addresses become the registrable domain's label. If two sources share a key, the
+   first keeps it.
+
+Known limit: CVSS v4-only findings (e.g. CVE-2026-4738) show no score. Harbor 2.15.4's report model
+(`preferred_cvss`) and portal only know CVSS v3 and v2, and v4 is deliberately not put into v3 fields.
 
 The Dockerfile builds with Go 1.26 on a distroless nonroot base and pins Grype and Syft to releases;
 `.github/workflows/image.yml` publishes a signed multi-arch image to GHCR on `v*` tags.
