@@ -269,3 +269,20 @@ func TestPreferredCVSSFirstOfEachVersion(t *testing.T) {
 		t.Errorf("v2-only entry must fill the v2 slot only: %+v", b.PreferredCVSS)
 	}
 }
+
+func TestMapPicksFixForInstalledBranch(t *testing.T) {
+	doc := &Document{Matches: []Match{{
+		Vulnerability: Vulnerability{
+			VulnerabilityMetadata: VulnerabilityMetadata{ID: "CVE-2026-0001", Severity: "High"},
+			Fix:                   Fix{Versions: []string{"17.0.21.1", "21.0.13.1", "25.0.5.1", "27.0.1.1"}, State: "fixed"},
+		},
+		MatchDetails: []MatchDetails{{Found: map[string]any{
+			"versionConstraint": ">= 12, < 17.0.21.1||>= 18, < 21.0.13.1||>= 22, < 25.0.5.1||>= 26, < 27.0.1.1 (jvm)",
+		}}},
+		Artifact: Package{Name: "openjdk", Version: "21.0.13+9-LTS"},
+	}}}
+	rep := mustMap(t, newTestMapper(), doc)
+	if got := findItem(t, rep, "CVE-2026-0001").FixVersion; got != "21.0.13.1" {
+		t.Errorf("fix_version = %q, want 21.0.13.1", got)
+	}
+}

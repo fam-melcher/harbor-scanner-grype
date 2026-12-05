@@ -46,7 +46,8 @@ const (
 //   - one item per (id, package, version); duplicates are merged, links
 //     unioned, first layer kept
 //   - severity mapped 1:1 (Critical/High/Medium/Low/Negligible/Unknown)
-//   - fix_version = first fix.versions entry, empty otherwise
+//   - fix_version = the fix.versions entry for the installed version's
+//     branch (see selectFixVersion), empty if there is none
 //   - links = dataSource first, then urls, deduplicated, in order
 //   - preferred_cvss from the first CVSS 3.x and first CVSS 2.x entry
 //   - cwe_ids from cwes
@@ -137,7 +138,7 @@ func newItem(match Match, id string) harbor.VulnerabilityItem {
 		ID:               id,
 		Pkg:              a.Name,
 		Version:          a.Version,
-		FixVersion:       firstFixVersion(v.Fix.Versions),
+		FixVersion:       selectFixVersion(a.Version, v.Fix.Versions, versionConstraints(match.MatchDetails)),
 		Severity:         MapSeverity(v.Severity),
 		Description:      v.Description,
 		Links:            matchLinks(match),
@@ -249,11 +250,4 @@ func cweIDs(cwes []CWE) []string {
 		ids = append(ids, c.ID)
 	}
 	return ids
-}
-
-func firstFixVersion(versions []string) string {
-	if len(versions) > 0 {
-		return versions[0]
-	}
-	return ""
 }
