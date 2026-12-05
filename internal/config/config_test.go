@@ -14,7 +14,8 @@ func TestDefaults(t *testing.T) {
 	}
 	want := Config{Addr: ":8080", GrypePath: "grype", ScanTimeout: 5 * time.Minute, JobTTL: time.Hour,
 		CleanupInterval: 5 * time.Minute, PreferCVE: true, LogLevel: "info",
-		DBUpdateInterval: 6 * time.Hour, MaxConcurrent: 2, SyftPath: "syft"}
+		DBUpdateInterval: 6 * time.Hour, MaxConcurrent: 2, SyftPath: "syft",
+		StatusFromFix: true, SBOMEnabled: true}
 	if c != want {
 		t.Fatalf("defaults = %+v, want %+v", c, want)
 	}
@@ -27,6 +28,7 @@ func TestOverrides(t *testing.T) {
 		"SCANNER_REGISTRY_USE_HTTP": "1", "SCANNER_GRYPE_DB_AUTO_UPDATE": "true", "SCANNER_PREFER_CVE": "false",
 		"SCANNER_LOG_LEVEL": "debug", "SCANNER_GRYPE_DB_UPDATE_INTERVAL": "30m", "SCANNER_MAX_CONCURRENT": "4",
 		"SCANNER_SYFT_PATH": "/opt/syft", "SCANNER_SYFT_INCLUDE_OWNED_BINARIES": "true",
+		"SCANNER_STATUS_FROM_FIX": "false", "SCANNER_SBOM_ENABLED": "0",
 	}))
 	if err != nil {
 		t.Fatal(err)
@@ -46,6 +48,7 @@ func TestInvalidValues(t *testing.T) {
 		"SCANNER_LOG_LEVEL":                   "loud",
 		"SCANNER_MAX_CONCURRENT":              "0",
 		"SCANNER_SYFT_INCLUDE_OWNED_BINARIES": "maybe",
+		"SCANNER_SBOM_ENABLED":                "nope",
 		"SCANNER_GRYPE_DB_UPDATE_INTERVAL":    "-1h",
 	} {
 		if _, err := Load(env(map[string]string{k: v})); err == nil {

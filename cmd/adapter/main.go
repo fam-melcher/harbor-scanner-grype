@@ -28,7 +28,7 @@ func main() {
 	}
 
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: logLevel(cfg.LogLevel)}))
-	logger.Info("starting", "max_concurrent", cfg.MaxConcurrent, "db_update_interval", cfg.DBUpdateInterval.String(), "addr", cfg.Addr, "grype", cfg.GrypePath, "log_level", cfg.LogLevel, "syft_include_owned_binaries", cfg.SyftIncludeOwned)
+	logger.Info("starting", "max_concurrent", cfg.MaxConcurrent, "db_update_interval", cfg.DBUpdateInterval.String(), "addr", cfg.Addr, "grype", cfg.GrypePath, "log_level", cfg.LogLevel, "syft_include_owned_binaries", cfg.SyftIncludeOwned, "status_from_fix", cfg.StatusFromFix, "sbom_enabled", cfg.SBOMEnabled)
 
 	store := job.NewMemoryStore()
 	runner := grype.NewCLIRunner(grype.CLIOptions{
@@ -64,7 +64,8 @@ func main() {
 		RefreshAfter:  15,
 		DBUpdatedAt:   updater.BuiltAt,
 		Gate:          gate,
-		MapperOptions: grype.MapperOptions{PreferCVE: cfg.PreferCVE},
+		SBOMEnabled:   cfg.SBOMEnabled,
+		MapperOptions: grype.MapperOptions{PreferCVE: cfg.PreferCVE, StatusFromFix: cfg.StatusFromFix},
 		Logger:        logger,
 	}, store, runner)
 

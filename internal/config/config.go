@@ -25,6 +25,8 @@ const (
 	keyMaxConcurrent    = "SCANNER_MAX_CONCURRENT"
 	keySyftPath         = "SCANNER_SYFT_PATH"
 	keySyftIncludeOwned = "SCANNER_SYFT_INCLUDE_OWNED_BINARIES"
+	keyStatusFromFix    = "SCANNER_STATUS_FROM_FIX"
+	keySBOMEnabled      = "SCANNER_SBOM_ENABLED"
 )
 
 // Config of the adapter process.
@@ -45,6 +47,9 @@ type Config struct {
 
 	SyftPath         string // SCANNER_SYFT_PATH, default "syft"
 	SyftIncludeOwned bool   // SCANNER_SYFT_INCLUDE_OWNED_BINARIES, default false
+
+	StatusFromFix bool // SCANNER_STATUS_FROM_FIX, default true
+	SBOMEnabled   bool // SCANNER_SBOM_ENABLED, default true
 }
 
 // Getenv is the lookup function; tests override it. Empty string means unset.
@@ -67,6 +72,9 @@ func Load(getenv Getenv) (Config, error) {
 		MaxConcurrent:    2,
 
 		SyftPath: "syft",
+
+		StatusFromFix: true,
+		SBOMEnabled:   true,
 	}
 
 	if v := getenv(keyAddr); v != "" {
@@ -120,6 +128,8 @@ func Load(getenv Getenv) (Config, error) {
 		{keyDBAutoUpdate, &c.DBAutoUpdate},
 		{keyPreferCVE, &c.PreferCVE},
 		{keySyftIncludeOwned, &c.SyftIncludeOwned},
+		{keyStatusFromFix, &c.StatusFromFix},
+		{keySBOMEnabled, &c.SBOMEnabled},
 	}
 	for _, b := range bools {
 		v := getenv(b.key)
