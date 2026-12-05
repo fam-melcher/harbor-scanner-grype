@@ -1,6 +1,7 @@
 package grype
 
 import (
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -147,7 +148,7 @@ func newItem(match Match, id string, statusFromFix bool) harbor.VulnerabilityIte
 		Version:          a.Version,
 		FixVersion:       fixVersion,
 		Severity:         MapSeverity(v.Severity),
-		Description:      v.Description,
+		Description:      effectiveDescription(match),
 		Links:            matchLinks(match),
 		Layer:            layerFrom(a.Locations),
 		PreferredCVSS:    preferredCVSS(cvss),
@@ -254,6 +255,28 @@ func layerFrom(locations []Location) *harbor.Layer {
 	return nil
 }
 
+// effectiveDescription returns the vulnerability's own description, or, when
+// it is empty (distro namespaces such as alpine:distro or ubuntu:distro carry
+// none), the description of a related vulnerability, nvd:cpe first.
+func effectiveDescription(match Match) string {
+	if d := match.Vulnerability.Description; strings.TrimSpace(d) != "" {
+		return d
+	}
+	var other string
+	for _, rel := range match.RelatedVulnerabilities {
+		if strings.TrimSpace(rel.Description) == "" {
+			continue
+		}
+		if rel.Namespace == "nvd:cpe" {
+			return rel.Description
+		}
+		if other == "" {
+			other = rel.Description
+		}
+	}
+	return other
+}
+
 // effectiveCVSS returns the vulnerability's own CVSS list, or, when it has
 // no 3.x/2.x entry (Ubuntu and other distro namespaces often carry none),
 // the CVSS of the related vulnerabilities, those from the nvd:cpe
@@ -326,8 +349,17 @@ const AttrCVSS = "CVSS"
 // without any score are left out; nil when nothing remains.
 func trivyCVSS(cvss []Cvss) map[string]map[string]any {
 	out := map[string]map[string]any{}
+	owner := map[string]string{} // key -> normalized source that claimed it
 	for _, c := range cvss {
 		key := cvssSourceKey(c.Source)
+		src := strings.ToLower(strings.TrimSpace(c.Source))
+		if src == "" {
+			src = "nvd@nist.gov"
+		}
+		if o, ok := owner[key]; ok && o != src {
+			continue // two sources, one key: keep the first
+		}
+		owner[key] = src
 		e := out[key]
 		if e == nil {
 			e = map[string]any{}
@@ -348,27 +380,62 @@ func trivyCVSS(cvss []Cvss) map[string]map[string]any {
 	return out
 }
 
-// cvssSourceKey maps a Grype CVSS source ("nvd@nist.gov",
-// "secalert_us@oracle.com", "security-advisories@github.com") to a short
-// key: "nvd" for NVD or an empty source, else the domain's first label.
+// knownSources maps well-known CVSS sources to short readable keys.
+var knownSources = map[string]string{
+	"134c704f-9b21-4f2e-91b3-4a467353bcc0": "cisa-adp", // CISA ADP (Vulnrichment)
+	"nvd@nist.gov":                         "nvd",
+	"secalert_us@oracle.com":               "oracle",
+	"secalert@redhat.com":                  "redhat",
+	"security@ubuntu.com":                  "ubuntu",
+	"cve_disclosure@tech.gov.sg":           "govtech-sg",
+	"security-advisories@github.com":       "github",
+	"cve@mitre.org":                        "mitre",
+	"disclosure@vulncheck.com":             "vulncheck",
+	"help@fluidattacks.com":                "fluidattacks",
+}
+
+var uuidRe = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+
+// secondLevel lists generic second-level labels ("co.uk", "gov.sg").
+var secondLevel = map[string]bool{"co": true, "com": true, "gov": true, "org": true, "net": true, "edu": true, "ac": true}
+
+// cvssSourceKey maps a Grype CVSS source to a short key for Harbor's CVSS3
+// column: known sources by table ("nvd", "cisa-adp", "redhat", ...), an empty
+// source is "nvd", other UUIDs (CNA org IDs) are "cna", and e-mail addresses
+// become the label of the registrable domain.
 func cvssSourceKey(source string) string {
 	s := strings.ToLower(strings.TrimSpace(source))
-	if s == "" || strings.Contains(s, "nvd") || strings.HasSuffix(s, "@nist.gov") {
+	if s == "" {
+		return "nvd"
+	}
+	if k, ok := knownSources[s]; ok {
+		return k
+	}
+	if uuidRe.MatchString(s) {
+		return "cna"
+	}
+	if strings.HasSuffix(s, "@nist.gov") {
 		return "nvd"
 	}
 	if i := strings.LastIndexByte(s, '@'); i >= 0 {
 		s = s[i+1:]
-		if j := strings.IndexByte(s, '.'); j > 0 {
-			s = s[:j]
-		}
+	}
+	labels := strings.Split(s, ".")
+	n := len(labels)
+	pick := labels[0]
+	switch {
+	case n >= 3 && secondLevel[labels[n-2]]:
+		pick = labels[n-3]
+	case n >= 2:
+		pick = labels[n-2]
 	}
 	key := strings.Map(func(r rune) rune {
-		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' {
+		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-' {
 			return r
 		}
-		return '_'
-	}, s)
-	if strings.Trim(key, "_") == "" {
+		return '-'
+	}, pick)
+	if strings.Trim(key, "-") == "" {
 		return "nvd"
 	}
 	return key
