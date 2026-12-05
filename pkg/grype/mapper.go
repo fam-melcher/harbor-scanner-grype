@@ -49,6 +49,8 @@ const (
 //   - fix_version = first fix.versions entry, empty otherwise
 //   - links = dataSource first, then urls, deduplicated, in order
 //   - preferred_cvss from the first CVSS 3.x and first CVSS 2.x entry
+//   - vendor_attributes["CVSS"] in Trivy's shape, which Harbor's portal
+//     renders in its CVSS3 column
 //   - cwe_ids from cwes
 //   - report.Severity = highest item severity, SevUnknown if no items
 //   - items sorted by severity (desc), then id (asc), then package
@@ -165,6 +167,9 @@ func vendorAttributes(v Vulnerability, a Package, details []MatchDetails, id str
 	if v.ID != "" && v.ID != id {
 		attrs[AttrGrypeID] = v.ID
 	}
+	if c := trivyCVSS(v.Cvss); c != nil {
+		attrs[AttrCVSS] = c
+	}
 	return attrs
 }
 
@@ -256,4 +261,62 @@ func firstFixVersion(versions []string) string {
 		return versions[0]
 	}
 	return ""
+}
+
+// AttrCVSS is the vendor attribute Harbor's portal renders in its CVSS3
+// column (it iterates the map and prints each entry's V3Score), using
+// Trivy's shape: {source: {V3Score, V3Vector, V2Score, V2Vector}}.
+const AttrCVSS = "CVSS"
+
+// trivyCVSS builds the vendor_attributes["CVSS"] value: one entry per
+// source with the first CVSS 3.x and 2.x metrics it reported. Sources
+// without any score are left out; nil when nothing remains.
+func trivyCVSS(cvss []Cvss) map[string]map[string]any {
+	out := map[string]map[string]any{}
+	for _, c := range cvss {
+		key := cvssSourceKey(c.Source)
+		e := out[key]
+		if e == nil {
+			e = map[string]any{}
+		}
+		switch {
+		case strings.HasPrefix(c.Version, "3.") && e["V3Score"] == nil:
+			e["V3Score"], e["V3Vector"] = c.Metrics.BaseScore, c.Vector
+		case strings.HasPrefix(c.Version, "2.") && e["V2Score"] == nil:
+			e["V2Score"], e["V2Vector"] = c.Metrics.BaseScore, c.Vector
+		}
+		if len(e) > 0 {
+			out[key] = e
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// cvssSourceKey maps a Grype CVSS source ("nvd@nist.gov",
+// "secalert_us@oracle.com", "security-advisories@github.com") to a short
+// key: "nvd" for NVD or an empty source, else the domain's first label.
+func cvssSourceKey(source string) string {
+	s := strings.ToLower(strings.TrimSpace(source))
+	if s == "" || strings.Contains(s, "nvd") || strings.HasSuffix(s, "@nist.gov") {
+		return "nvd"
+	}
+	if i := strings.LastIndexByte(s, '@'); i >= 0 {
+		s = s[i+1:]
+		if j := strings.IndexByte(s, '.'); j > 0 {
+			s = s[:j]
+		}
+	}
+	key := strings.Map(func(r rune) rune {
+		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' {
+			return r
+		}
+		return '_'
+	}, s)
+	if strings.Trim(key, "_") == "" {
+		return "nvd"
+	}
+	return key
 }

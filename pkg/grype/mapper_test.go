@@ -269,3 +269,46 @@ func TestPreferredCVSSFirstOfEachVersion(t *testing.T) {
 		t.Errorf("v2-only entry must fill the v2 slot only: %+v", b.PreferredCVSS)
 	}
 }
+
+func TestMapCVSSVendorAttribute(t *testing.T) {
+	doc := &Document{Matches: []Match{{
+		Vulnerability: Vulnerability{VulnerabilityMetadata: VulnerabilityMetadata{
+			ID: "CVE-2026-0002", Severity: "High",
+			Cvss: []Cvss{
+				{Source: "secalert_us@oracle.com", Version: "3.1", Vector: "CVSS:3.1/AV:N", Metrics: CvssMetrics{BaseScore: 8.1}},
+				{Source: "nvd@nist.gov", Type: "Primary", Version: "3.1", Vector: "CVSS:3.1/AV:L", Metrics: CvssMetrics{BaseScore: 7.0}},
+				{Source: "nvd@nist.gov", Type: "Primary", Version: "2.0", Vector: "AV:N/AC:L", Metrics: CvssMetrics{BaseScore: 5.0}},
+				{Version: "3.0", Vector: "CVSS:3.0/ignored", Metrics: CvssMetrics{BaseScore: 1.0}},
+			},
+		}},
+		Artifact: Package{Name: "p", Version: "1"},
+	}, {
+		Vulnerability: Vulnerability{VulnerabilityMetadata: VulnerabilityMetadata{ID: "CVE-2026-0003", Severity: "Low"}},
+		Artifact:      Package{Name: "q", Version: "1"},
+	}}}
+	rep := mustMap(t, newTestMapper(), doc)
+	got, ok := findItem(t, rep, "CVE-2026-0002").VendorAttributes[AttrCVSS].(map[string]map[string]any)
+	if !ok {
+		t.Fatalf("vendor_attributes[CVSS] missing or wrong type")
+	}
+	if len(got) != 2 {
+		t.Fatalf("want sources nvd and oracle, got %v", got)
+	}
+	oracle := got["oracle"]
+	if oracle["V3Score"] != 8.1 || oracle["V3Vector"] != "CVSS:3.1/AV:N" || oracle["V2Score"] != nil {
+		t.Errorf("oracle = %v", oracle)
+	}
+	nvd := got["nvd"]
+	if nvd["V3Score"] != 7.0 || nvd["V2Score"] != 5.0 || nvd["V2Vector"] != "AV:N/AC:L" {
+		t.Errorf("nvd must keep first v3 (source-less entry shares the nvd key) and v2: %v", nvd)
+	}
+	// Harbor's portal reads {source: {V3Score}} via JSON.
+	raw, _ := json.Marshal(findItem(t, rep, "CVE-2026-0002").VendorAttributes)
+	var back map[string]map[string]map[string]any
+	if err := json.Unmarshal(raw, &back); err != nil || back[AttrCVSS]["nvd"]["V3Score"] != 7.0 {
+		t.Errorf("json round trip: %v %s", err, raw)
+	}
+	if _, has := findItem(t, rep, "CVE-2026-0003").VendorAttributes[AttrCVSS]; has {
+		t.Error("no CVSS data must not produce the attribute")
+	}
+}
