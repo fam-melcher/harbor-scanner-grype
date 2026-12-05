@@ -1,7 +1,8 @@
 # Fork notes
 
 This is a fork of [TechPrototyper/harbor-scanner-grype](https://github.com/TechPrototyper/harbor-scanner-grype)
-at commit `50c86a8`. It carries four behavioural patches, a pinned image build, and nothing else.
+at commit `50c86a8`. It carries four behavioural patches, three report-mapping fixes for upstream bugs, a pinned
+image build, and nothing else.
 
 ## Patches
 
@@ -30,6 +31,21 @@ at commit `50c86a8`. It carries four behavioural patches, a pinned image build, 
    enabled: with symbols, Grype matches Go findings per function and drops stdlib/x/sys findings the
    binary does not call (verified on `tz`: 3 findings without symbols, 0 with `extended-stdlib`).
    Default off: behaviour is unchanged.
+
+## Upstream bugs fixed
+
+Report-mapping bugs in `pkg/grype/mapper.go`, present upstream, fixed here (v0.3.0):
+
+1. **Wrong fix version.** Upstream reports the first `fix.versions` entry, which is the oldest
+   branch's fix: a Java 21 `openjdk` package showed 17.0.21.1. The adapter now evaluates
+   `matchDetails[].found.versionConstraint` against the installed version and returns the fix that
+   closes the matching segment (21.0.13.1). Without a usable constraint it takes the smallest fix
+   above the installed version on the same major, else the first entry. Single-entry lists are
+   unchanged.
+2. **Empty CVSS3 column.** Harbor's portal renders that column from `vendor_attributes.CVSS`
+   (Trivy's `{source: {V3Score, V3Vector, V2Score, V2Vector}}`), not from `preferred_cvss`. Both
+   are now written.
+3. **Empty CWE IDs.** A vulnerability without CWE produced `cwe_ids: [""]`; empty IDs are dropped.
 
 The Dockerfile builds with Go 1.26 on a distroless nonroot base and pins Grype and Syft to releases;
 `.github/workflows/image.yml` publishes a signed multi-arch image to GHCR on `v*` tags.
