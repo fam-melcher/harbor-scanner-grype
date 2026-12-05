@@ -28,7 +28,7 @@ func main() {
 	}
 
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: logLevel(cfg.LogLevel)}))
-	logger.Info("starting", "max_concurrent", cfg.MaxConcurrent, "db_update_interval", cfg.DBUpdateInterval.String(), "addr", cfg.Addr, "grype", cfg.GrypePath, "log_level", cfg.LogLevel)
+	logger.Info("starting", "max_concurrent", cfg.MaxConcurrent, "db_update_interval", cfg.DBUpdateInterval.String(), "addr", cfg.Addr, "grype", cfg.GrypePath, "log_level", cfg.LogLevel, "syft_include_owned_binaries", cfg.SyftIncludeOwned)
 
 	store := job.NewMemoryStore()
 	runner := grype.NewCLIRunner(grype.CLIOptions{
@@ -37,6 +37,9 @@ func main() {
 		InsecureSkipTLS: cfg.InsecureSkipTLS,
 		UseHTTP:         cfg.UseHTTP,
 		DBAutoUpdate:    cfg.DBAutoUpdate,
+
+		SyftIncludeOwned: cfg.SyftIncludeOwned,
+		SyftPath:         cfg.SyftPath,
 	})
 
 	scanner := harbor.Scanner{Name: "Grype", Vendor: "Anchore"}

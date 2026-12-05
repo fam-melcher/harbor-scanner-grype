@@ -265,3 +265,172 @@ func TestDBBuilt(t *testing.T) {
 		t.Fatal("installed but invalid DB must be an error")
 	}
 }
+
+// recordExec records every call and answers per binary name.
+type recordExec struct {
+	calls   []recordedCall
+	grypeOK []byte
+	// onRun lets a test inspect the world during a call (e.g. the temp file).
+	onRun func(name string, args []string)
+}
+
+type recordedCall struct {
+	name string
+	args []string
+	env  []string
+}
+
+func (f *recordExec) Run(ctx context.Context, name string, args []string, env []string) ([]byte, error) {
+	f.calls = append(f.calls, recordedCall{name, args, env})
+	if f.onRun != nil {
+		f.onRun(name, args)
+	}
+	if name == "syft" {
+		return nil, nil
+	}
+	return f.grypeOK, nil
+}
+
+func TestBuildSyftCommandBasicAuth(t *testing.T) {
+	r := NewCLIRunner(CLIOptions{SyftIncludeOwned: true, InsecureSkipTLS: true, UseHTTP: true})
+	cred := base64.StdEncoding.EncodeToString([]byte("robot$scanner:s3cr3t"))
+	cmd, err := r.BuildSyftCommand(basicReq("Basic "+cred), "/tmp/x.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(cmd.Args, " ") != "registry:harbor.example:8443/lib/app@sha256:0000 -o syft-json=/tmp/x.json" {
+		t.Fatalf("args = %v", cmd.Args)
+	}
+	for key, want := range map[string]string{
+		"SYFT_REGISTRY_AUTH_AUTHORITY":                     "harbor.example:8443",
+		"SYFT_REGISTRY_AUTH_USERNAME":                      "robot$scanner",
+		"SYFT_REGISTRY_AUTH_PASSWORD":                      "s3cr3t",
+		"SYFT_REGISTRY_INSECURE_SKIP_TLS_VERIFY":           "true",
+		"SYFT_REGISTRY_INSECURE_USE_HTTP":                  "true",
+		"SYFT_PACKAGE_EXCLUDE_BINARY_OVERLAP_BY_OWNERSHIP": "false",
+		"SYFT_CHECK_FOR_APP_UPDATE":                        "false",
+	} {
+		if got, ok := envValue(cmd.Env, key); !ok || got != want {
+			t.Errorf("%s = %q (present=%v), want %q", key, got, ok, want)
+		}
+	}
+	for _, a := range cmd.Args {
+		if strings.Contains(a, "s3cr3t") || strings.Contains(a, cred) {
+			t.Fatalf("credential leaked into argv: %v", cmd.Args)
+		}
+	}
+}
+
+func TestBuildSyftCommandBearerAndErrors(t *testing.T) {
+	r := NewCLIRunner(CLIOptions{})
+	cmd, err := r.BuildSyftCommand(basicReq("Bearer tok.en"), "/tmp/x.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := envValue(cmd.Env, "SYFT_REGISTRY_AUTH_TOKEN"); got != "tok.en" {
+		t.Errorf("token = %q", got)
+	}
+	if _, ok := envValue(cmd.Env, "SYFT_REGISTRY_AUTH_USERNAME"); ok {
+		t.Error("username must be absent for Bearer")
+	}
+	if _, ok := envValue(cmd.Env, "SYFT_REGISTRY_INSECURE_USE_HTTP"); ok {
+		t.Error("http flag must be absent by default")
+	}
+	if _, err := r.BuildSyftCommand(basicReq("Digest abc"), "/tmp/x.json"); err == nil {
+		t.Fatal("unknown scheme must be rejected")
+	}
+}
+
+func TestBuildSBOMCommandHasNoRegistryCredentials(t *testing.T) {
+	r := NewCLIRunner(CLIOptions{})
+	cmd := r.BuildSBOMCommand("/tmp/x.json")
+	if strings.Join(cmd.Args, " ") != "sbom:/tmp/x.json -o json" {
+		t.Fatalf("args = %v", cmd.Args)
+	}
+	if got, _ := envValue(cmd.Env, EnvDBAutoUpdate); got != "false" {
+		t.Errorf("db auto update = %q", got)
+	}
+	for _, e := range cmd.Env {
+		if strings.Contains(e, "REGISTRY") {
+			t.Errorf("unexpected registry env %q", e)
+		}
+	}
+}
+
+func TestScanDefaultModeDoesNotRunSyft(t *testing.T) {
+	fe := &recordExec{grypeOK: []byte("{}")}
+	r := NewCLIRunner(CLIOptions{})
+	r.Exec = fe
+	if _, err := r.Scan(context.Background(), basicReq("")); err != nil {
+		t.Fatal(err)
+	}
+	if len(fe.calls) != 1 || fe.calls[0].name != "grype" || fe.calls[0].args[0] != "registry:harbor.example:8443/lib/app@sha256:0000" {
+		t.Fatalf("calls = %+v", fe.calls)
+	}
+}
+
+func TestScanSyftPipelineAndCleanup(t *testing.T) {
+	var sbomPath string
+	var mode os.FileMode
+	fe := &recordExec{grypeOK: []byte("{}")}
+	fe.onRun = func(name string, args []string) {
+		if name == "syft" {
+			sbomPath = strings.TrimPrefix(args[2], "syft-json=")
+			st, err := os.Stat(sbomPath)
+			if err != nil {
+				t.Errorf("temp file must exist during syft: %v", err)
+				return
+			}
+			mode = st.Mode().Perm()
+		}
+	}
+	r := NewCLIRunner(CLIOptions{SyftIncludeOwned: true})
+	r.Exec = fe
+	if _, err := r.Scan(context.Background(), basicReq("Bearer tok")); err != nil {
+		t.Fatal(err)
+	}
+	if len(fe.calls) != 2 || fe.calls[0].name != "syft" || fe.calls[1].name != "grype" {
+		t.Fatalf("want syft then grype, got %+v", fe.calls)
+	}
+	if fe.calls[1].args[0] != "sbom:"+sbomPath {
+		t.Fatalf("grype must read the syft SBOM: %v", fe.calls[1].args)
+	}
+	if mode != 0o600 {
+		t.Errorf("temp file mode = %v, want 0600", mode)
+	}
+	if _, err := os.Stat(sbomPath); !os.IsNotExist(err) {
+		t.Errorf("temp file must be removed, stat err = %v", err)
+	}
+}
+
+func TestScanSyftFailureCleansUpAndSkipsGrype(t *testing.T) {
+	var sbomPath string
+	fe := &failSyftExec{}
+	fe.path = &sbomPath
+	r := NewCLIRunner(CLIOptions{SyftIncludeOwned: true})
+	r.Exec = fe
+	_, err := r.Scan(context.Background(), basicReq(""))
+	if err == nil || !strings.Contains(err.Error(), "syft boom") {
+		t.Fatalf("want syft error, got %v", err)
+	}
+	if fe.grypeCalls != 0 {
+		t.Error("grype must not run after a syft failure")
+	}
+	if _, err := os.Stat(sbomPath); !os.IsNotExist(err) {
+		t.Errorf("temp file must be removed, stat err = %v", err)
+	}
+}
+
+type failSyftExec struct {
+	path       *string
+	grypeCalls int
+}
+
+func (f *failSyftExec) Run(ctx context.Context, name string, args []string, env []string) ([]byte, error) {
+	if name == "syft" {
+		*f.path = strings.TrimPrefix(args[2], "syft-json=")
+		return nil, errors.New("syft boom")
+	}
+	f.grypeCalls++
+	return []byte("{}"), nil
+}
