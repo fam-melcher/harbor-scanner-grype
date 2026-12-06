@@ -52,6 +52,9 @@ func TestSelectFixVersion(t *testing.T) {
 		{"semver pre-release is case-sensitive", "1.0.0-BETA", []string{"1.0.0-alpha", "1.0.1"}, []string{"< 1.0.0-alpha (semantic)"}, "1.0.0-alpha"},
 		{"go glued short pre-release", "9.6.0", []string{"9.6.0b2", "9.6.1"}, []string{"< 9.6.0b2||>= 9.6.0, < 9.6.1 (golang)"}, "9.6.1"},
 		{"go pre-release is case-sensitive", "v1.0.0-BETA", []string{"1.0.0-alpha", "1.0.1"}, []string{"< 1.0.0-alpha (golang)"}, "1.0.0-alpha"},
+		{"java update spelling", "8.0-update302-b08", []string{"8.0.301", "8.0.303"}, []string{"< 8.0.301||>= 8.0.302, < 8.0.303 (jvm)"}, "8.0.303"},
+		{"java update spelling, no build", "8.0-update302", []string{"8.0.301", "8.0.303"}, []string{"< 8.0.301||>= 8.0.302, < 8.0.303 (jvm)"}, "8.0.303"},
+		{"java legacy with build", "1.8.0_302-b08", []string{"8.0.301", "8.0.303"}, []string{"< 8.0.301||>= 8.0.302, < 8.0.303 (jvm)"}, "8.0.303"},
 		{"java legacy and modern scheme", "1.8.0_512", []string{"7.0.401", "8.0.513"}, []string{"< 7.0.401||>= 8, < 8.0.513 (jvm)"}, "8.0.513"},
 		{"python public installed, local fix", "2.0.0", []string{"1.5.0", "2.0.0+cgr.2"}, []string{"< 1.5.0||< 2.0.0+cgr.2 (python)"}, "2.0.0+cgr.2"},
 		{"python public bound ignores local", "2.0.0+cgr.1", []string{"1.5.0", "2.0.1"}, []string{"< 1.5.0||>= 2.0.0, < 2.0.1 (python)"}, "2.0.1"},
@@ -131,6 +134,10 @@ func TestCompareVersions(t *testing.T) {
 		{"golang", "1.20rc2", "1.20rc10", -1},
 		{"jvm", "1.8.0_512", "8.0.513", -1},
 		{"jvm", "1.8.0_513", "8.0.513", 0},
+		{"jvm", "8.0-update302-b08", "8.0.302", 0},
+		{"jvm", "8.0-update_302-b08", "8.0.303", -1},
+		{"jvm", "1.9.0-ea-b19", "9.0.0", -1},
+		{"jvm", "25.0.5.0.3", "25.0.5.1", -1},
 	}
 	for _, tc := range tests {
 		got := compareVersions(tc.format, tc.a, tc.b)
