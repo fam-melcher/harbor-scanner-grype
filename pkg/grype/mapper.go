@@ -48,7 +48,10 @@ const (
 //   - severity mapped 1:1 (Critical/High/Medium/Low/Negligible/Unknown)
 //   - fix_version = first fix.versions entry, empty otherwise
 //   - links = dataSource first, then urls, deduplicated, in order
-//   - preferred_cvss from the first CVSS 3.x and first CVSS 2.x entry
+//   - description from the vulnerability, else from a related one (nvd:cpe
+//     first), since distro namespaces carry none
+//   - preferred_cvss from the first CVSS 3.x and first CVSS 2.x entry, taken
+//     from the related vulnerabilities when the match has none of its own
 //   - vendor_attributes["CVSS"] in Trivy's shape, which Harbor's portal
 //     renders in its CVSS3 column
 //   - cwe_ids from cwes, empty IDs dropped
@@ -135,22 +138,23 @@ func pickID(match Match, preferCVE bool) string {
 func newItem(match Match, id string) harbor.VulnerabilityItem {
 	v := match.Vulnerability
 	a := match.Artifact
+	cvss := effectiveCVSS(match)
 	return harbor.VulnerabilityItem{
 		ID:               id,
 		Pkg:              a.Name,
 		Version:          a.Version,
 		FixVersion:       firstFixVersion(v.Fix.Versions),
 		Severity:         MapSeverity(v.Severity),
-		Description:      v.Description,
+		Description:      effectiveDescription(match),
 		Links:            matchLinks(match),
 		Layer:            layerFrom(a.Locations),
-		PreferredCVSS:    preferredCVSS(v.Cvss),
+		PreferredCVSS:    preferredCVSS(cvss),
 		CweIDs:           cweIDs(v.CWEs),
-		VendorAttributes: vendorAttributes(v, a, match.MatchDetails, id),
+		VendorAttributes: vendorAttributes(v, cvss, a, match.MatchDetails, id),
 	}
 }
 
-func vendorAttributes(v Vulnerability, a Package, details []MatchDetails, id string) map[string]any {
+func vendorAttributes(v Vulnerability, cvss []Cvss, a Package, details []MatchDetails, id string) map[string]any {
 	attrs := map[string]any{}
 	if a.PURL != "" {
 		attrs[AttrPURL] = a.PURL
@@ -167,7 +171,7 @@ func vendorAttributes(v Vulnerability, a Package, details []MatchDetails, id str
 	if v.ID != "" && v.ID != id {
 		attrs[AttrGrypeID] = v.ID
 	}
-	if c := trivyCVSS(v.Cvss); c != nil {
+	if c := trivyCVSS(cvss); c != nil {
 		attrs[AttrCVSS] = c
 	}
 	return attrs
@@ -225,6 +229,59 @@ func layerFrom(locations []Location) *harbor.Layer {
 		return &harbor.Layer{Digest: locations[0].LayerID}
 	}
 	return nil
+}
+
+// effectiveDescription returns the vulnerability's own description, or, when
+// it is empty (distro namespaces such as alpine:distro or ubuntu:distro carry
+// none), the description of a related vulnerability, nvd:cpe first.
+func effectiveDescription(match Match) string {
+	if d := match.Vulnerability.Description; strings.TrimSpace(d) != "" {
+		return d
+	}
+	var other string
+	for _, rel := range match.RelatedVulnerabilities {
+		if strings.TrimSpace(rel.Description) == "" {
+			continue
+		}
+		if rel.Namespace == "nvd:cpe" {
+			return rel.Description
+		}
+		if other == "" {
+			other = rel.Description
+		}
+	}
+	return other
+}
+
+// effectiveCVSS returns the vulnerability's own CVSS list, or, when it has
+// no 3.x/2.x entry (Ubuntu and other distro namespaces often carry none),
+// the CVSS of the related vulnerabilities, those from the nvd:cpe
+// namespace first.
+func effectiveCVSS(match Match) []Cvss {
+	if hasScore(match.Vulnerability.Cvss) {
+		return match.Vulnerability.Cvss
+	}
+	var nvd, other []Cvss
+	for _, rel := range match.RelatedVulnerabilities {
+		if rel.Namespace == "nvd:cpe" {
+			nvd = append(nvd, rel.Cvss...)
+		} else {
+			other = append(other, rel.Cvss...)
+		}
+	}
+	if related := append(nvd, other...); hasScore(related) {
+		return related
+	}
+	return match.Vulnerability.Cvss
+}
+
+func hasScore(cvss []Cvss) bool {
+	for _, c := range cvss {
+		if strings.HasPrefix(c.Version, "3.") || strings.HasPrefix(c.Version, "2.") {
+			return true
+		}
+	}
+	return false
 }
 
 // preferredCVSS picks the first CVSS 3.x and first CVSS 2.x score;

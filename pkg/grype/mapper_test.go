@@ -181,8 +181,8 @@ func TestMapPrefersCVEOverGHSA(t *testing.T) {
 	if !has("https://github.com/advisories/GHSA-8jgm-h7xq-8rr6") || !has("https://nvd.nist.gov/vuln/detail/CVE-2024-24790") {
 		t.Errorf("links = %v", g.Links)
 	}
-	if g.PreferredCVSS != nil {
-		t.Errorf("no CVSS on the match itself: preferred_cvss must be nil, got %+v", g.PreferredCVSS)
+	if g.PreferredCVSS == nil || g.PreferredCVSS.ScoreV3 == nil {
+		t.Errorf("no CVSS on the match itself: preferred_cvss must come from the related CVE, got %+v", g.PreferredCVSS)
 	}
 }
 
@@ -332,5 +332,109 @@ func TestMapDropsEmptyCWEIDs(t *testing.T) {
 	}
 	if got := findItem(t, rep, "CVE-2026-0005").CweIDs; len(got) != 0 {
 		t.Errorf("cwe_ids = %q, want empty", got)
+	}
+}
+
+func TestMapFallsBackToRelatedCVSS(t *testing.T) {
+	raw, err := os.ReadFile("testdata/grype-related-cvss.json") // excerpt of a real Ubuntu scan
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc Document
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	if len(doc.Matches[0].Vulnerability.Cvss) != 0 {
+		t.Fatal("fixture must have an empty own cvss list")
+	}
+	item := mustMap(t, newTestMapper(), &doc).Vulnerabilities[0]
+	if item.PreferredCVSS == nil || item.PreferredCVSS.ScoreV3 == nil || *item.PreferredCVSS.ScoreV3 != 7.5 {
+		t.Fatalf("preferred_cvss = %+v, want v3 7.5", item.PreferredCVSS)
+	}
+	m, _ := item.VendorAttributes[AttrCVSS].(map[string]map[string]any)
+	found := false
+	for _, e := range m {
+		if e["V3Score"] == 7.5 {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("vendor_attributes CVSS = %v, want a V3Score 7.5 entry", item.VendorAttributes[AttrCVSS])
+	}
+}
+
+func TestEffectiveCVSSPrefersOwnThenNVD(t *testing.T) {
+	score := func(v float64) []Cvss {
+		return []Cvss{{Version: "3.1", Metrics: CvssMetrics{BaseScore: v}}}
+	}
+	rel := func(ns string, v float64) VulnerabilityMetadata {
+		return VulnerabilityMetadata{Namespace: ns, Cvss: score(v)}
+	}
+	own := Match{Vulnerability: Vulnerability{VulnerabilityMetadata: VulnerabilityMetadata{Cvss: score(5)}},
+		RelatedVulnerabilities: []VulnerabilityMetadata{rel("nvd:cpe", 9)}}
+	if got := effectiveCVSS(own); got[0].Metrics.BaseScore != 5 {
+		t.Fatalf("own cvss must win, got %v", got)
+	}
+	fb := Match{RelatedVulnerabilities: []VulnerabilityMetadata{rel("github:x", 4), rel("nvd:cpe", 9)}}
+	if got := effectiveCVSS(fb); got[0].Metrics.BaseScore != 9 {
+		t.Fatalf("nvd:cpe must come first, got %v", got)
+	}
+}
+
+func loadDistroFixture(t *testing.T) *Document {
+	t.Helper()
+	raw, err := os.ReadFile("testdata/grype-distro.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc Document
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	return &doc
+}
+
+// Cut from real Grype output: distro namespaces have an empty own description.
+func TestMapDescriptionFallsBackToRelated(t *testing.T) {
+	rep := mustMap(t, newTestMapper(), loadDistroFixture(t))
+	for _, id := range []string{"CVE-2026-4738", "CVE-2026-121758"} {
+		if d := findItem(t, rep, id).Description; d == "" {
+			t.Errorf("%s: description must come from the related nvd:cpe entry", id)
+		}
+	}
+	if d := findItem(t, rep, "CVE-2026-107364").Description; d != "" {
+		t.Errorf("no description anywhere must stay empty, got %q", d)
+	}
+}
+
+func TestEffectiveDescriptionOrder(t *testing.T) {
+	m := Match{
+		Vulnerability: Vulnerability{VulnerabilityMetadata: VulnerabilityMetadata{Description: "own"}},
+		RelatedVulnerabilities: []VulnerabilityMetadata{
+			{Namespace: "github:x", Description: "gh"}, {Namespace: "nvd:cpe", Description: "nvd"},
+		},
+	}
+	if got := effectiveDescription(m); got != "own" {
+		t.Errorf("own wins, got %q", got)
+	}
+	m.Vulnerability.Description = " "
+	if got := effectiveDescription(m); got != "nvd" {
+		t.Errorf("nvd:cpe preferred, got %q", got)
+	}
+	m.RelatedVulnerabilities = m.RelatedVulnerabilities[:1]
+	if got := effectiveDescription(m); got != "gh" {
+		t.Errorf("any non-empty as last resort, got %q", got)
+	}
+}
+
+// Harbor 2.15.4 has no CVSS v4 field; a v4-only finding gets no score and
+// its v4 score must not leak into the v3 fields.
+func TestMapV4OnlyHasNoScore(t *testing.T) {
+	it := findItem(t, mustMap(t, newTestMapper(), loadDistroFixture(t)), "CVE-2026-4738")
+	if it.PreferredCVSS != nil {
+		t.Errorf("v4 must not fill v3/v2: %+v", it.PreferredCVSS)
+	}
+	if _, has := it.VendorAttributes[AttrCVSS]; has {
+		t.Errorf("v4-only must not produce CVSS vendor attribute: %v", it.VendorAttributes[AttrCVSS])
 	}
 }
