@@ -289,15 +289,24 @@ func tokenize(v string) []token {
 
 // compareVersions orders two version strings of the formats Grype reports
 // (semver, Go, Java, apk, deb, rpm, Python); format is Grype's name for it,
-// "" when unknown. Numeric runs compare numerically, missing numeric runs
-// count as 0, a numeric run outranks a letter run, and a letter run
-// outranks a missing one. In semver-like formats a "-" pre-release sorts
-// below the release. It returns -1, 0 or 1.
+// "" when unknown. Debian versions follow dpkg, Python versions PEP 440.
+// Otherwise numeric runs compare numerically, missing numeric runs count
+// as 0, a numeric run outranks a letter run, and a letter run outranks a
+// missing one; in semver-like formats a "-" pre-release sorts below the
+// release, by SemVer's identifier rules. It returns -1, 0 or 1.
 func compareVersions(format, a, b string) int {
 	ea, ra := splitEpoch(a)
 	eb, rb := splitEpoch(b)
 	if ea != eb {
 		return cmpInt(ea, eb)
+	}
+	switch format {
+	case "deb", "dpkg":
+		return compareDeb(strings.TrimSpace(ra), strings.TrimSpace(rb))
+	case "python", "pep440":
+		if c, ok := comparePEP440(ra, rb); ok {
+			return c
+		}
 	}
 	ra, rb = normalize(format, ra), normalize(format, rb)
 	if !hasPrerelease(format) {
@@ -314,7 +323,7 @@ func compareVersions(format, a, b string) int {
 	case !hasA && hasB:
 		return 1
 	}
-	return compareTokens(tokenize(pa), tokenize(pb))
+	return compareSemverPre(pa, pb)
 }
 
 func compareTokens(ta, tb []token) int {

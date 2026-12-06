@@ -48,6 +48,9 @@ func TestSelectFixVersion(t *testing.T) {
 		{"debian security revisions", "1.0-1+deb12u1", []string{"1.0-1+deb11u3", "1.0-1+deb12u2"}, []string{">= 1.0-1+deb12u1, < 1.0-1+deb12u2 (deb)"}, "1.0-1+deb12u2"},
 		{"semver pre-release below release", "2.0.0-rc.1", []string{"1.5.0", "2.0.0"}, []string{"< 1.5.0||>= 2.0.0-rc.0, < 2.0.0 (semantic)"}, "2.0.0"},
 		{"apk revision above release", "3.5.10-r1", []string{"3.5.10-r0", "3.5.10-r2"}, []string{"< 3.5.10-r2 (apk)"}, "3.5.10-r2"},
+		{"python pre-release", "2.0.0rc1", []string{"1.5.0", "2.0.0"}, []string{"< 1.5.0||>= 2.0.0rc0, < 2.0.0 (python)"}, "2.0.0"},
+		{"debian tilde backport", "2.0-1~deb12u1", []string{"1.0-2", "2.0-1"}, []string{"< 1.0-2||>= 2.0-1~deb12u1, < 2.0-1 (deb)"}, "2.0-1"},
+		{"semver pre-release identifiers", "2.0.0-alpha.1", []string{"1.5.0", "2.0.0-alpha.beta"}, []string{"< 1.5.0||>= 2.0.0-alpha.0, < 2.0.0-alpha.beta (semantic)"}, "2.0.0-alpha.beta"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -83,6 +86,24 @@ func TestCompareVersions(t *testing.T) {
 		{"semantic", "2.0.0-rc.1", "1.9.9", 1},
 		{"jvm", "21.0.13-ea", "21.0.13", -1},
 		{"apk", "3.5.10-r1", "3.5.10", 1},
+		{"deb", "2.0-1~deb12u1", "2.0-1", -1},
+		{"deb", "1.0~rc1", "1.0", -1},
+		{"deb", "1:1.0-1", "2.0-1", 1},
+		{"deb", "1.2.3-1ubuntu0.1", "1.2.3-1ubuntu0.2", -1},
+		{"deb", "1.0a", "1.0", 1},
+		{"python", "2.0.0rc1", "2.0.0", -1},
+		{"python", "2.0.0.dev1", "2.0.0a1", -1},
+		{"python", "2.0.0a1", "2.0.0b1", -1},
+		{"python", "2.0.0", "2.0.0.post1", -1},
+		{"python", "2.0.0a1.dev1", "2.0.0a1", -1},
+		{"python", "2.0", "2.0.0", 0},
+		{"python", "1.0preview1", "1.0", -1},
+		{"python", "1.0-1", "1.0", 1},
+		{"python", "1.0.post2", "1.0.post10", -1},
+		{"semantic", "1.0.0-alpha", "1.0.0-alpha.1", -1},
+		{"semantic", "1.0.0-alpha.1", "1.0.0-alpha.beta", -1},
+		{"semantic", "1.0.0-beta.2", "1.0.0-beta.11", -1},
+		{"semantic", "1.0.0-rc.1", "1.0.0", -1},
 	}
 	for _, tc := range tests {
 		got := compareVersions(tc.format, tc.a, tc.b)
