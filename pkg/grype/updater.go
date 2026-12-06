@@ -18,8 +18,9 @@ type dbCLI interface {
 //
 // `grype db update` is not atomic with respect to concurrent readers: it
 // downloads into a staging directory but then deletes the live DB before
-// renaming the staged one into place (see FORK.md). The updater therefore
-// takes exclusive access through the Gate, so no scan sees a missing DB.
+// renaming the staged one into place (grype/db/v6/installation/curator.go,
+// replaceDB). The updater therefore takes exclusive access through the
+// Gate, so no scan sees a missing DB.
 type DBUpdater struct {
 	CLI      dbCLI
 	Gate     *Gate         // nil: no coordination with scans
