@@ -19,24 +19,43 @@ import (
 )
 
 type fakeRunner struct {
-	doc     *grype.Document
-	err     error
-	release chan struct{} // if non-nil, Scan blocks until closed
-	version string
-	sbom    []byte
-	sbomErr error
-	sbomReq []string // media types requested
-	mu      sync.Mutex
+	doc      *grype.Document
+	err      error
+	release  chan struct{} // if non-nil, Scan blocks until closed
+	version  string
+	sbom     []byte
+	sbomErr  error
+	sbomReq  []string    // media types requested
+	sbomRuns int         // SBOM calls (one Syft catalog each)
+	ends     []time.Time // context deadline of every Scan and SBOM call
+	mu       sync.Mutex
 }
 
-func (f *fakeRunner) SBOM(ctx context.Context, req harbor.ScanRequest, mediaType string) ([]byte, error) {
+func (f *fakeRunner) noteDeadline(ctx context.Context) {
+	d, _ := ctx.Deadline()
 	f.mu.Lock()
-	f.sbomReq = append(f.sbomReq, mediaType)
+	f.ends = append(f.ends, d)
 	f.mu.Unlock()
-	return f.sbom, f.sbomErr
+}
+
+func (f *fakeRunner) SBOM(ctx context.Context, req harbor.ScanRequest, mediaTypes []string) (map[string][]byte, error) {
+	f.noteDeadline(ctx)
+	f.mu.Lock()
+	f.sbomReq = append(f.sbomReq, mediaTypes...)
+	f.sbomRuns++
+	f.mu.Unlock()
+	if f.sbomErr != nil {
+		return nil, f.sbomErr
+	}
+	out := map[string][]byte{}
+	for _, mt := range mediaTypes {
+		out[mt] = f.sbom
+	}
+	return out, nil
 }
 
 func (f *fakeRunner) Scan(ctx context.Context, req harbor.ScanRequest) (*grype.Document, error) {
+	f.noteDeadline(ctx)
 	if f.release != nil {
 		select {
 		case <-f.release:
@@ -385,4 +404,25 @@ func TestMetadataTracksLiveDBTimestamp(t *testing.T) {
 	if got := get(); got != "2026-12-02T00:00:00Z" {
 		t.Fatalf("after update = %q", got)
 	}
+}
+
+func TestQueuedScanFailsAfterQueueTimeout(t *testing.T) {
+	cr := &countingRunner{fakeRunner: fakeRunner{doc: &grype.Document{}, release: make(chan struct{})}}
+	store := job.NewMemoryStore()
+	s := New(Options{Scanner: harbor.Scanner{Name: "Grype"}, Gate: grype.NewGate(1), QueueTimeout: 50 * time.Millisecond}, store, cr)
+	defer close(cr.release)
+
+	postScan(t, s)
+	deadline := time.Now().Add(2 * time.Second)
+	for cr.peak() < 1 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	second := postScan(t, s)
+	for time.Now().Before(deadline) {
+		if j, err := store.Get(second); err == nil && j.Status == job.StatusFailed {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("queued job did not fail after the queue timeout")
 }

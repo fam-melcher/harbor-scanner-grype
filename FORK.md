@@ -81,6 +81,25 @@ Report-mapping bugs in `pkg/grype/mapper.go`, present upstream, fixed here (v0.3
    other e-mail addresses become the registrable domain's label. If two sources share a key, the
    first keeps it.
 
+7. **CWE IDs** (v0.5.1). Grype writes `vulnerability.cwes[]` as `{cve, cwe, source, type}`; the model
+   decoded `id`, so every CWE ID was empty. The model reads `cwe`; repeated IDs are reported once.
+
+Changes from the upstream review (v0.5.1): fix-version selection compares versions by the format
+Grype names in the constraint (dpkg ordering for `deb`, PEP 440 for `python`, SemVer pre-release
+rules for `semantic`, `golang` and `jvm`, legacy Java `1.8.0_512` as `8.0.512`); for `apk` and
+`rpm` the first `fix.versions` entry is kept. CVSS sources outside the table of known sources keep
+their full name as key instead of a shortened label, so two sources can no longer share a key.
+Numeric SemVer pre-release and PEP 440 local segments are ASCII digit runs compared by value at
+any length (`-1` is alphanumeric, long numbers no longer overflow).
+
+Scheduling (v0.5.1): a job that gets no scan slot within `SCANNER_QUEUE_TIMEOUT` (default 30m)
+fails; a canceled wait never takes a slot. The scan and every SBOM of a job share one deadline
+(`SCANNER_SCAN_TIMEOUT`). With `SCANNER_GRYPE_DB_AUTO_UPDATE` on, scans run one at a time. Without
+a DB at startup the adapter downloads it before serving and exits if that fails. A pending SBOM
+report's `Location` keeps `sbom_media_type`.
+JVM versions follow Grype's normalizer (`8.0-update302-b08` is `8.0.302+8`, not a pre-release).
+SPDX and CycloneDX for one job come from a single Syft catalog; a `null` SBOM fails the job.
+
 Known limit: CVSS v4-only findings (e.g. CVE-2026-4738) show no score. Harbor 2.15.4's report model
 (`preferred_cvss`) and portal only know CVSS v3 and v2, and v4 is deliberately not put into v3 fields.
 

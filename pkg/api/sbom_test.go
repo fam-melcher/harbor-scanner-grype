@@ -263,3 +263,40 @@ func TestNegotiateSBOM(t *testing.T) {
 		}
 	}
 }
+
+func TestJobStepsShareOneDeadline(t *testing.T) {
+	fr := &fakeRunner{doc: &grype.Document{}, sbom: []byte(`{}`)}
+	s := New(Options{Scanner: harbor.Scanner{Name: "Grype"}, SBOMEnabled: true, JobTimeout: time.Minute}, job.NewMemoryStore(), fr)
+	id := postCaps(t, s, harbor.RequestedCapability{Type: "vulnerability"}, sbomCap(harbor.MediaTypeSPDX, harbor.MediaTypeCycloneDX))
+	if rr := getReport(t, s, id, harbor.MimeTypeSecurityVulnReport, ""); rr.Code != http.StatusOK {
+		t.Fatalf("vuln = %d %s", rr.Code, rr.Body.String())
+	}
+	fr.mu.Lock()
+	defer fr.mu.Unlock()
+	if len(fr.ends) != 2 || fr.ends[0].IsZero() {
+		t.Fatalf("deadlines = %v, want scan and one SBOM run", fr.ends)
+	}
+	if fr.sbomRuns != 1 || len(fr.sbomReq) != 2 {
+		t.Fatalf("both formats must come from one catalog: runs=%d types=%v", fr.sbomRuns, fr.sbomReq)
+	}
+	for _, d := range fr.ends[1:] {
+		if !d.Equal(fr.ends[0]) {
+			t.Fatalf("every step must share the job deadline: %v", fr.ends)
+		}
+	}
+}
+
+func TestPendingSBOMLocationKeepsQuery(t *testing.T) {
+	fr := &fakeRunner{doc: &grype.Document{}, sbom: []byte(`{}`), release: make(chan struct{})}
+	defer close(fr.release)
+	s := sbomServer(fr, true)
+	id := postCaps(t, s, harbor.RequestedCapability{Type: "vulnerability"}, sbomCap(harbor.MediaTypeSPDX))
+	q := "?sbom_media_type=" + url.QueryEscape(harbor.MediaTypeSPDX)
+	rr := do(s, http.MethodGet, BasePath+"/scan/"+id+"/report"+q, nil, harbor.MimeTypeSBOMReport)
+	if rr.Code != http.StatusFound {
+		t.Fatalf("pending = %d, want 302", rr.Code)
+	}
+	if loc := rr.Header().Get("Location"); loc != BasePath+"/scan/"+id+"/report"+q {
+		t.Fatalf("Location = %q, must keep the query", loc)
+	}
+}
