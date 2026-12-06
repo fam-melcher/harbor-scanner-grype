@@ -55,6 +55,10 @@ func TestSelectFixVersion(t *testing.T) {
 		{"java legacy and modern scheme", "1.8.0_512", []string{"7.0.401", "8.0.513"}, []string{"< 7.0.401||>= 8, < 8.0.513 (jvm)"}, "8.0.513"},
 		{"python public installed, local fix", "2.0.0", []string{"1.5.0", "2.0.0+cgr.2"}, []string{"< 1.5.0||< 2.0.0+cgr.2 (python)"}, "2.0.0+cgr.2"},
 		{"python public bound ignores local", "2.0.0+cgr.1", []string{"1.5.0", "2.0.1"}, []string{"< 1.5.0||>= 2.0.0, < 2.0.1 (python)"}, "2.0.1"},
+		{"unknown constraint before a valid one", "21.0.13", jdkFixes, []string{"none (unknown)", jdkConstraint}, "21.0.13.1"},
+		{"only unsupported formats keep the first entry", "21.0.13", jdkFixes, []string{"none (unknown)"}, "17.0.21.1"},
+		{"python epoch is not the major", "0!2.0", []string{"1.9.1", "2.1"}, []string{"garbage (python)"}, "2.1"},
+		{"go rc sequence compares numerically", "go1.20rc2", []string{"1.19.5", "1.20rc10", "1.20"}, []string{"< 1.19.5||>= 1.20rc1, < 1.20rc10 (golang)"}, "1.20rc10"},
 		{"go glued pre-release", "go1.20rc1", []string{"1.19.5", "1.20"}, []string{"< 1.19.5||>= 1.20beta1, < 1.20 (golang)"}, "1.20"},
 		{"python local labels", "2.0.0+cgr.1", []string{"2.0.0+cgr.1", "2.0.0+cgr.2"}, []string{"< 2.0.0+cgr.2 (python)"}, "2.0.0+cgr.2"},
 		{"python pre-release", "2.0.0rc1", []string{"1.5.0", "2.0.0"}, []string{"< 1.5.0||>= 2.0.0rc0, < 2.0.0 (python)"}, "2.0.0"},
@@ -121,6 +125,7 @@ func TestCompareVersions(t *testing.T) {
 		{"golang", "go1.20rc1", "1.20", -1},
 		{"golang", "1.20beta1", "1.20rc1", -1},
 		{"golang", "9.6.0b2", "9.6.0", -1},
+		{"golang", "1.20rc2", "1.20rc10", -1},
 		{"jvm", "1.8.0_512", "8.0.513", -1},
 		{"jvm", "1.8.0_513", "8.0.513", 0},
 	}
