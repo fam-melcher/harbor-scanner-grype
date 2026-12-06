@@ -2,7 +2,6 @@ package grype
 
 import (
 	"regexp"
-	"strconv"
 	"strings"
 )
 
@@ -44,6 +43,17 @@ func debOrder(c byte) int {
 }
 
 func isDigitByte(c byte) bool { return c >= '0' && c <= '9' }
+
+// cmpBool orders false below true.
+func cmpBool(a, b bool) int {
+	switch {
+	case a == b:
+		return 0
+	case a:
+		return 1
+	}
+	return -1
+}
 
 // isDigits reports a non-empty run of ASCII digits; "-1" or "+1" is not one.
 func isDigits(s string) bool {
@@ -116,13 +126,17 @@ var pep440Re = regexp.MustCompile(`^v?(?:(\d+)!)?(\d+(?:\.\d+)*)` +
 	`(?:[-_.]?(dev)[-_.]?(\d+)?)?` +
 	`(?:\+([a-z0-9]+(?:[-_.][a-z0-9]+)*))?$`)
 
+// pep440 holds a parsed Python version. Numbers stay digit strings and
+// compare with compareDigits, so no component can overflow.
 type pep440 struct {
-	epoch   int
-	release []int
+	epoch   string
+	release []string
 	preRank int // -1 dev-only release, 0 a, 1 b, 2 rc, 3 final
-	preN    int
-	post    int // -1 when absent
-	dev     int // max int when absent
+	preN    string
+	hasPost bool
+	post    string
+	hasDev  bool
+	dev     string
 	local   []string
 }
 
@@ -131,10 +145,15 @@ func parsePEP440(v string) (pep440, bool) {
 	if m == nil {
 		return pep440{}, false
 	}
-	atoi := func(s string) int { n, _ := strconv.Atoi(s); return n }
-	p := pep440{epoch: atoi(m[1]), preRank: 3, post: -1, dev: int(^uint(0) >> 1)}
+	num := func(s string) string {
+		if s = strings.TrimLeft(s, "0"); s == "" {
+			return "0"
+		}
+		return s
+	}
+	p := pep440{epoch: num(m[1]), preRank: 3}
 	for _, part := range strings.Split(m[2], ".") {
-		p.release = append(p.release, atoi(part))
+		p.release = append(p.release, num(part))
 	}
 	switch m[3] {
 	case "a", "alpha":
@@ -144,17 +163,17 @@ func parsePEP440(v string) (pep440, bool) {
 	case "c", "rc", "pre", "preview":
 		p.preRank = 2
 	}
-	p.preN = atoi(m[4])
-	hasPost := m[5] != "" || m[6] != ""
-	if hasPost {
-		p.post = atoi(m[5] + m[7])
+	p.preN = num(m[4])
+	p.hasPost = m[5] != "" || m[6] != ""
+	if p.hasPost {
+		p.post = num(m[5] + m[7])
 	}
 	if m[10] != "" {
 		p.local = strings.FieldsFunc(m[10], func(r rune) bool { return r == '.' || r == '-' || r == '_' })
 	}
 	if m[8] != "" {
-		p.dev = atoi(m[9])
-		if m[3] == "" && !hasPost {
+		p.hasDev, p.dev = true, num(m[9])
+		if m[3] == "" && !p.hasPost {
 			p.preRank = -1 // 1.0.dev1 sorts before 1.0a1
 		}
 	}
@@ -169,25 +188,40 @@ func comparePEP440(a, b string) (int, bool) {
 	if !okA || !okB {
 		return 0, false
 	}
-	if c := cmpInt(pa.epoch, pb.epoch); c != 0 {
+	if c := compareDigits(pa.epoch, pb.epoch); c != 0 {
 		return c, true
 	}
 	for i := 0; i < len(pa.release) || i < len(pb.release); i++ {
-		var x, y int
+		x, y := "0", "0"
 		if i < len(pa.release) {
 			x = pa.release[i]
 		}
 		if i < len(pb.release) {
 			y = pb.release[i]
 		}
-		if c := cmpInt(x, y); c != 0 {
+		if c := compareDigits(x, y); c != 0 {
 			return c, true
 		}
 	}
-	for _, c := range []int{cmpInt(pa.preRank, pb.preRank), cmpInt(pa.preN, pb.preN), cmpInt(pa.post, pb.post), cmpInt(pa.dev, pb.dev)} {
-		if c != 0 {
-			return c, true
-		}
+	if c := cmpInt(pa.preRank, pb.preRank); c != 0 {
+		return c, true
+	}
+	if c := compareDigits(pa.preN, pb.preN); c != 0 {
+		return c, true
+	}
+	// No post-release sorts below any post-release.
+	if c := cmpBool(pa.hasPost, pb.hasPost); c != 0 {
+		return c, true
+	}
+	if c := compareDigits(pa.post, pb.post); c != 0 {
+		return c, true
+	}
+	// A dev release sorts below the same version without one.
+	if c := cmpBool(pb.hasDev, pa.hasDev); c != 0 {
+		return c, true
+	}
+	if c := compareDigits(pa.dev, pb.dev); c != 0 {
+		return c, true
 	}
 	// A local label ("+cgr.1") sorts after its public version.
 	return compareLocal(pa.local, pb.local), true

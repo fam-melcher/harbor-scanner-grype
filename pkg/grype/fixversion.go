@@ -2,7 +2,6 @@ package grype
 
 import (
 	"regexp"
-	"strconv"
 	"strings"
 	"unicode"
 )
@@ -216,13 +215,13 @@ func fixSameBranch(installed string, fixes []string, format string) (string, boo
 func firstNumber(format, v string) string {
 	if format == "python" || format == "pep440" {
 		if p, ok := parsePEP440(v); ok {
-			return strconv.Itoa(p.release[0])
+			return p.release[0]
 		}
 	}
 	_, rest := splitEpoch(v)
 	for _, t := range tokenize(normalize(format, rest)) {
 		if t.num {
-			return strconv.Itoa(t.n)
+			return t.s
 		}
 	}
 	return ""
@@ -232,20 +231,19 @@ func hasDigit(s string) bool {
 	return strings.IndexFunc(s, unicode.IsDigit) >= 0
 }
 
+// token is a run of digits (num, s without leading zeros, "0" for zero)
+// or a run of letters.
 type token struct {
 	num bool
-	n   int
 	s   string
 }
 
 // splitEpoch separates a leading "N:" epoch (deb, rpm).
-func splitEpoch(v string) (int, string) {
-	if i := strings.IndexByte(v, ':'); i > 0 {
-		if n, err := strconv.Atoi(v[:i]); err == nil {
-			return n, v[i+1:]
-		}
+func splitEpoch(v string) (string, string) {
+	if i := strings.IndexByte(v, ':'); i > 0 && isDigits(v[:i]) {
+		return v[:i], v[i+1:]
 	}
-	return 0, v
+	return "0", v
 }
 
 // trimPrefix removes a leading "v" or Go's "go"
@@ -359,6 +357,8 @@ func normalize(format, v string) string {
 	}
 	switch format {
 	case "golang", "go":
+		// Build metadata first, so "1.20rc2+meta" is still recognized.
+		v, _, _ = strings.Cut(v, "+")
 		// "1.20rc2" -> "1.20-rc.2", so the sequence number compares
 		// numerically (rc.2 < rc.10).
 		if m := goPrerelease.FindStringSubmatch(v); m != nil {
@@ -390,11 +390,10 @@ func tokenize(v string) []token {
 		}
 		s := string(cur)
 		if curNum {
-			n, err := strconv.Atoi(s)
-			if err != nil {
-				n = 1<<31 - 1 // absurdly long run: sorts last
+			if s = strings.TrimLeft(s, "0"); s == "" {
+				s = "0"
 			}
-			toks = append(toks, token{num: true, n: n, s: s})
+			toks = append(toks, token{num: true, s: s})
 		} else {
 			toks = append(toks, token{s: s})
 		}
@@ -402,7 +401,7 @@ func tokenize(v string) []token {
 	}
 	for _, r := range v {
 		switch {
-		case unicode.IsDigit(r):
+		case r >= '0' && r <= '9':
 			if len(cur) > 0 && !curNum {
 				flush()
 			}
@@ -432,8 +431,8 @@ func tokenize(v string) []token {
 func compareVersions(format, a, b string) int {
 	ea, ra := splitEpoch(a)
 	eb, rb := splitEpoch(b)
-	if ea != eb {
-		return cmpInt(ea, eb)
+	if c := compareDigits(ea, eb); c != 0 {
+		return c
 	}
 	switch format {
 	case "deb", "dpkg":
@@ -466,7 +465,7 @@ func compareTokens(ta, tb []token) int {
 		switch {
 		case i >= len(ta):
 			if tb[i].num {
-				if tb[i].n != 0 {
+				if tb[i].s != "0" {
 					return -1
 				}
 				continue
@@ -474,14 +473,14 @@ func compareTokens(ta, tb []token) int {
 			return -1
 		case i >= len(tb):
 			if ta[i].num {
-				if ta[i].n != 0 {
+				if ta[i].s != "0" {
 					return 1
 				}
 				continue
 			}
 			return 1
 		case ta[i].num && tb[i].num:
-			if c := cmpInt(ta[i].n, tb[i].n); c != 0 {
+			if c := compareDigits(ta[i].s, tb[i].s); c != 0 {
 				return c
 			}
 		case ta[i].num:
