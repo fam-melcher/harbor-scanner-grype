@@ -77,6 +77,8 @@ func main() {
 		DBUpdatedAt:   updater.BuiltAt,
 		Gate:          gate,
 		QueueTimeout:  cfg.QueueTimeout,
+		JobTimeout:    runner.Opts.Timeout, // the effective scan timeout (default 5m when unset)
+		SBOMEnabled:   cfg.SBOMEnabled,
 		MapperOptions: grype.MapperOptions{PreferCVE: cfg.PreferCVE},
 		Logger:        logger,
 	}, store, runner)

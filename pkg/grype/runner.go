@@ -43,6 +43,10 @@ func (OSExecer) Run(ctx context.Context, name string, args []string, env []strin
 // Runner scans an artifact and returns Grype's Document.
 type Runner interface {
 	Scan(ctx context.Context, req harbor.ScanRequest) (*Document, error)
+	// SBOM catalogs the artifact once with Syft and returns the SBOM JSON
+	// for each requested media type (harbor.MediaTypeSPDX,
+	// harbor.MediaTypeCycloneDX), keyed by media type.
+	SBOM(ctx context.Context, req harbor.ScanRequest, mediaTypes []string) (map[string][]byte, error)
 	// Version returns the Grype version and vulnerability DB build time
 	// (both may be empty if unknown). Used for /metadata.
 	Version(ctx context.Context) (version string, dbBuilt time.Time, err error)
@@ -185,6 +189,52 @@ func (r *CLIRunner) BuildSBOMCommand(sbomPath string) Command {
 // syft-json SBOM to sbomPath. Registry credentials and TLS options are
 // translated to Syft's SYFT_REGISTRY_* names and passed only via env.
 func (r *CLIRunner) BuildSyftCommand(req harbor.ScanRequest, sbomPath string) (Command, error) {
+	cmd, err := r.syftCommand(req, "syft-json", sbomPath)
+	if err != nil {
+		return Command{}, err
+	}
+	// The vulnerability path always keeps owned binaries (it is only used
+	// when SyftIncludeOwned is on).
+	cmd.Env = append(cmd.Env, EnvSyftExcludeOverlap+"=false")
+	return cmd, nil
+}
+
+// syftFormats maps SBOM media types to Syft output formats.
+var syftFormats = map[string]string{
+	harbor.MediaTypeSPDX:      "spdx-json",
+	harbor.MediaTypeCycloneDX: "cyclonedx-json",
+}
+
+// BuildSyftSBOMCommand is the syft call that writes the SBOM for a media
+// type (SPDX or CycloneDX JSON) to outPath. Owned binaries are kept only
+// with SyftIncludeOwned, consistent with the vulnerability path.
+func (r *CLIRunner) BuildSyftSBOMCommand(req harbor.ScanRequest, outputs []SBOMOutput) (Command, error) {
+	if len(outputs) == 0 {
+		return Command{}, errors.New("no SBOM output requested")
+	}
+	format, ok := syftFormats[outputs[0].MediaType]
+	if !ok {
+		return Command{}, fmt.Errorf("unsupported SBOM media type %q", outputs[0].MediaType)
+	}
+	cmd, err := r.syftCommand(req, format, outputs[0].Path)
+	if err != nil {
+		return Command{}, err
+	}
+	// One catalog, every format: syft writes one file per -o.
+	for _, o := range outputs[1:] {
+		f, ok := syftFormats[o.MediaType]
+		if !ok {
+			return Command{}, fmt.Errorf("unsupported SBOM media type %q", o.MediaType)
+		}
+		cmd.Args = append(cmd.Args, "-o", f+"="+o.Path)
+	}
+	if r.Opts.SyftIncludeOwned {
+		cmd.Env = append(cmd.Env, EnvSyftExcludeOverlap+"=false")
+	}
+	return cmd, nil
+}
+
+func (r *CLIRunner) syftCommand(req harbor.ScanRequest, format, outPath string) (Command, error) {
 	host, ref, err := registryParts(req)
 	if err != nil {
 		return Command{}, err
@@ -196,14 +246,60 @@ func (r *CLIRunner) BuildSyftCommand(req harbor.ScanRequest, sbomPath string) (C
 	if err != nil {
 		return Command{}, err
 	}
-	env := []string{
-		EnvSyftExcludeOverlap + "=false",
-		EnvSyftCheckAppUpdate + "=false",
+	env := append([]string{EnvSyftCheckAppUpdate + "=false"}, reg...)
+	return Command{Args: []string{"registry:" + ref, "-o", format + "=" + outPath}, Env: env}, nil
+}
+
+// SBOM runs syft for one SBOM media type under the runner timeout. The
+// output goes through a 0600 temp file that is always removed.
+func (r *CLIRunner) SBOM(ctx context.Context, req harbor.ScanRequest, mediaTypes []string) (map[string][]byte, error) {
+	outputs := make([]SBOMOutput, 0, len(mediaTypes))
+	for _, mt := range mediaTypes {
+		f, err := os.CreateTemp("", "harbor-sbom-*.json") // 0600
+		if err != nil {
+			return nil, fmt.Errorf("sbom: temp file: %w", err)
+		}
+		_ = f.Close()
+		defer os.Remove(f.Name())
+		outputs = append(outputs, SBOMOutput{MediaType: mt, Path: f.Name()})
 	}
-	return Command{
-		Args: []string{"registry:" + ref, "-o", "syft-json=" + sbomPath},
-		Env:  append(env, reg...),
-	}, nil
+	cmd, err := r.BuildSyftSBOMCommand(req, outputs)
+	if err != nil {
+		return nil, err
+	}
+	runCtx := ctx
+	if r.Opts.Timeout > 0 {
+		var cancel context.CancelFunc
+		runCtx, cancel = context.WithTimeout(ctx, r.Opts.Timeout)
+		defer cancel()
+	}
+	if _, err := r.Exec.Run(runCtx, r.Opts.SyftPath, cmd.Args, cmd.Env); err != nil {
+		return nil, fmt.Errorf("syft sbom: %w", err)
+	}
+	out := make(map[string][]byte, len(outputs))
+	for _, o := range outputs {
+		data, err := os.ReadFile(o.Path)
+		if err != nil {
+			return nil, fmt.Errorf("syft sbom: read output: %w", err)
+		}
+		// Harbor stores the "sbom" field as a JSON object; Unmarshal
+		// accepts "null" into a map without error, so check for nil too.
+		var obj map[string]json.RawMessage
+		if err := json.Unmarshal(data, &obj); err != nil {
+			return nil, fmt.Errorf("syft sbom: %s output is not a JSON object: %w", o.MediaType, err)
+		}
+		if obj == nil {
+			return nil, fmt.Errorf("syft sbom: %s output is not a JSON object", o.MediaType)
+		}
+		out[o.MediaType] = data
+	}
+	return out, nil
+}
+
+// SBOMOutput is one SBOM format Syft writes and the file it goes to.
+type SBOMOutput struct {
+	MediaType string
+	Path      string
 }
 
 // regEnvNames names the registry env variables of one tool.

@@ -43,6 +43,8 @@ config:
   # Catalog with Syft first, keeping binaries owned by OS packages (a Go
   # binary shipped by a distro package), then scan that SBOM with Grype.
   syftIncludeOwnedBinaries: false
+  # Advertise the sbom capability (Harbor 2.11+ "Generate SBOM").
+  sbomEnabled: true
 
 # Size limit of the emptyDir that holds the Grype DB, e.g. 10Gi. An update
 # needs room for the old and the new database at once; a limit that is too

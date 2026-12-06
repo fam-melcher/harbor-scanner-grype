@@ -103,6 +103,8 @@ Grype DB location env vars.
   value: {{ .Values.config.syftIncludeOwnedBinaries | quote }}
 - name: TMPDIR
   value: /tmp
+- name: SCANNER_SBOM_ENABLED
+  value: {{ .Values.config.sbomEnabled | quote }}
 {{ include "harbor-scanner-grype.dbEnv" . }}
 {{- end -}}
 

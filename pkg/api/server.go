@@ -10,6 +10,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -32,7 +33,9 @@ type Options struct {
 	DBUpdatedAt   func() time.Time // for the metadata property, called per request; nil -> property omitted
 	Gate          *grype.Gate      // bounds concurrent scans and yields to DB updates; nil -> unbounded
 	QueueTimeout  time.Duration    // longest wait for a scan slot before the job fails; 0 -> no limit
+	JobTimeout    time.Duration    // limit for the whole job (scan and every SBOM); 0 -> each step only has the runner's own limit
 	MapperOptions grype.MapperOptions
+	SBOMEnabled   bool         // advertise and accept the sbom capability
 	Logger        *slog.Logger // nil -> slog.Default()
 }
 
@@ -90,14 +93,21 @@ func (s *Server) Metadata() harbor.ScannerAdapterMetadata {
 			props[harbor.PropVulnDBUpdatedAt] = t.UTC().Format(time.RFC3339)
 		}
 	}
-	return harbor.ScannerAdapterMetadata{
-		Scanner: s.opts.Scanner,
-		Capabilities: []harbor.Capability{{
-			ConsumesMimeTypes: []string{harbor.MimeTypeOCIArtifact, harbor.MimeTypeDockerArtifact},
-			ProducesMimeTypes: []string{harbor.MimeTypeSecurityVulnReport, harbor.MimeTypeLegacyVulnReport},
-		}},
-		Properties: props,
+	consumes := []string{harbor.MimeTypeOCIArtifact, harbor.MimeTypeDockerArtifact}
+	caps := []harbor.Capability{{
+		Type:              harbor.CapabilityVulnerability,
+		ConsumesMimeTypes: consumes,
+		ProducesMimeTypes: []string{harbor.MimeTypeSecurityVulnReport, harbor.MimeTypeLegacyVulnReport},
+	}}
+	if s.opts.SBOMEnabled {
+		caps = append(caps, harbor.Capability{
+			Type:                 harbor.CapabilitySBOM,
+			ConsumesMimeTypes:    consumes,
+			ProducesMimeTypes:    []string{harbor.MimeTypeSBOMReport},
+			AdditionalAttributes: &harbor.CapabilityAttrs{SBOMMediaTypes: []string{harbor.MediaTypeSPDX, harbor.MediaTypeCycloneDX}},
+		})
 	}
+	return harbor.ScannerAdapterMetadata{Scanner: s.opts.Scanner, Capabilities: caps, Properties: props}
 }
 
 func (s *Server) handleHealthz(w http.ResponseWriter, _ *http.Request) {
@@ -134,6 +144,10 @@ func (s *Server) handleScan(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Artifact.Repository == "" || req.Artifact.Digest == "" {
 		s.writeError(w, http.StatusUnprocessableEntity, "scan request: artifact repository and digest are required")
+		return
+	}
+	if _, _, status, msg := parseCapabilities(req, s.opts.SBOMEnabled); status != 0 {
+		s.writeError(w, status, msg)
 		return
 	}
 	j, err := s.store.Create(req)
@@ -173,17 +187,91 @@ func (s *Server) runScan(j *job.Job) {
 	log := s.opts.Logger.With("job", j.ID, "repository", j.Request.Artifact.Repository, "digest", j.Request.Artifact.Digest)
 	log.Info("scan started")
 	start := time.Now()
-	doc, err := s.runner.Scan(context.Background(), j.Request)
-	if err != nil {
-		log.Error("scan failed", "error", err.Error(), "duration", time.Since(start).String())
-		_ = s.store.SetError(j.ID, err.Error())
-		return
+	// One deadline for every step, so a job asking for a scan and SBOMs
+	// cannot hold its slot for a multiple of the scan timeout.
+	ctx, cancel := context.Background(), context.CancelFunc(func() {})
+	if s.opts.JobTimeout > 0 {
+		ctx, cancel = context.WithTimeout(ctx, s.opts.JobTimeout)
 	}
-	mapper := &grype.Mapper{Options: s.opts.MapperOptions, Scanner: s.opts.Scanner, Now: time.Now}
-	report := mapper.Map(doc, j.Request.Artifact)
-	_ = s.store.SetReport(j.ID, report)
-	log.Info("scan finished", "severity", string(report.Severity), "findings", len(report.Vulnerabilities),
-		"matches", len(doc.Matches), "duration", time.Since(start).String())
+	defer cancel()
+	fail := func(what string, err error) {
+		log.Error(what+" failed", "error", err.Error(), "duration", time.Since(start).String())
+		_ = s.store.SetError(j.ID, err.Error())
+	}
+	wantVuln, sbomTypes, _, _ := parseCapabilities(j.Request, s.opts.SBOMEnabled)
+	var report *harbor.ScanReport
+	if wantVuln {
+		doc, err := s.runner.Scan(ctx, j.Request)
+		if err != nil {
+			fail("scan", err)
+			return
+		}
+		mapper := &grype.Mapper{Options: s.opts.MapperOptions, Scanner: s.opts.Scanner, Now: time.Now}
+		report = mapper.Map(doc, j.Request.Artifact)
+		log.Info("scan finished", "severity", string(report.Severity), "findings", len(report.Vulnerabilities),
+			"matches", len(doc.Matches), "duration", time.Since(start).String())
+	}
+	var sboms map[string]*harbor.SBOMReport
+	if len(sbomTypes) > 0 {
+		// One Syft catalog produces every requested format.
+		docs, err := s.runner.SBOM(ctx, j.Request, sbomTypes)
+		if err != nil {
+			fail("sbom", err)
+			return
+		}
+		sboms = map[string]*harbor.SBOMReport{}
+		for _, mt := range sbomTypes {
+			data := docs[mt]
+			sboms[mt] = &harbor.SBOMReport{
+				GeneratedAt: time.Now(),
+				Artifact:    j.Request.Artifact,
+				Scanner:     s.opts.Scanner,
+				MediaType:   mt,
+				SBOM:        data,
+			}
+			log.Info("sbom finished", "media_type", mt, "bytes", len(data), "duration", time.Since(start).String())
+		}
+	}
+	_ = s.store.SetResult(j.ID, report, sboms)
+}
+
+// parseCapabilities derives what a scan request asks for. Without
+// enabled_capabilities (Harbor before 2.11) it is a vulnerability scan. A
+// non-zero status means the request is rejected with that code and message:
+// 400 for an unknown type or a missing/unsupported SBOM media type, 501 when
+// SBOM generation is disabled.
+func parseCapabilities(req harbor.ScanRequest, sbomEnabled bool) (vuln bool, sbomTypes []string, status int, msg string) {
+	if len(req.EnabledCapabilities) == 0 {
+		return true, nil, 0, ""
+	}
+	for _, c := range req.EnabledCapabilities {
+		switch c.Type {
+		case harbor.CapabilityVulnerability:
+			vuln = true
+		case harbor.CapabilitySBOM:
+			if !sbomEnabled {
+				return false, nil, http.StatusNotImplemented, "SBOM generation is not enabled on this scanner"
+			}
+			if c.Parameters == nil || len(c.Parameters.SBOMMediaTypes) == 0 {
+				return false, nil, http.StatusBadRequest, "missing SBOM media type (parameters.sbom_media_types)"
+			}
+			for _, mt := range c.Parameters.SBOMMediaTypes {
+				if !isSBOMMediaType(mt) {
+					return false, nil, http.StatusBadRequest, fmt.Sprintf("unsupported SBOM media type %q", mt)
+				}
+				if !slices.Contains(sbomTypes, mt) {
+					sbomTypes = append(sbomTypes, mt)
+				}
+			}
+		default:
+			return false, nil, http.StatusBadRequest, fmt.Sprintf("unsupported capability type %q", c.Type)
+		}
+	}
+	return vuln, sbomTypes, 0, ""
+}
+
+func isSBOMMediaType(mt string) bool {
+	return mt == harbor.MediaTypeSPDX || mt == harbor.MediaTypeCycloneDX
 }
 
 func (s *Server) handleReport(w http.ResponseWriter, r *http.Request) {
@@ -198,7 +286,7 @@ func (s *Server) handleReport(w http.ResponseWriter, r *http.Request) {
 	}
 	switch j.Status {
 	case job.StatusPending, job.StatusRunning:
-		w.Header().Set("Location", r.URL.Path)
+		w.Header().Set("Location", r.URL.RequestURI()) // keeps ?sbom_media_type=
 		w.Header().Set("Refresh-After", strconv.Itoa(s.opts.RefreshAfter))
 		w.WriteHeader(http.StatusFound)
 		return
@@ -213,6 +301,28 @@ func (s *Server) handleReport(w http.ResponseWriter, r *http.Request) {
 	mime, ok := negotiateReportMime(r.Header.Get("Accept"))
 	if !ok {
 		s.writeError(w, http.StatusBadRequest, "unsupported Accept header: "+r.Header.Get("Accept"))
+		return
+	}
+	if mime == harbor.MimeTypeSBOMReport {
+		mt := r.URL.Query().Get("sbom_media_type")
+		if mt == "" {
+			s.writeError(w, http.StatusBadRequest, "missing sbom_media_type query parameter")
+			return
+		}
+		if !isSBOMMediaType(mt) {
+			s.writeError(w, http.StatusBadRequest, fmt.Sprintf("unsupported sbom_media_type %q", mt))
+			return
+		}
+		rep, ok := j.SBOMs[mt]
+		if !ok {
+			s.writeError(w, http.StatusBadRequest, fmt.Sprintf("no %s SBOM was requested for this scan", mt))
+			return
+		}
+		writeJSON(w, http.StatusOK, mime, rep)
+		return
+	}
+	if j.Report == nil {
+		s.writeError(w, http.StatusBadRequest, "no vulnerability report was requested for this scan")
 		return
 	}
 	writeJSON(w, http.StatusOK, mime, j.Report)
@@ -232,9 +342,14 @@ func negotiateReportMime(accept string) (string, bool) {
 			return harbor.MimeTypeSecurityVulnReport, true
 		case harbor.MimeTypeLegacyVulnReport:
 			return harbor.MimeTypeLegacyVulnReport, true
+		case harbor.MimeTypeSBOMReport:
+			return harbor.MimeTypeSBOMReport, true
 		}
 		if i := strings.IndexByte(part, ';'); i >= 0 { // also match on the base type
 			part = strings.TrimSpace(part[:i])
+		}
+		if part == "application/vnd.security.sbom.report+json" {
+			return harbor.MimeTypeSBOMReport, true
 		}
 		if part == "*/*" {
 			return harbor.MimeTypeSecurityVulnReport, true

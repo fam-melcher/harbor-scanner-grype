@@ -116,7 +116,5 @@ about 40 s including the DB download.
 
 ## Out of scope (for now)
 
-* SBOM generation capability (Harbor ≥ 2.11 asks Trivy for it; Grype
-  consumes SBOMs but does not produce them without Syft)
 * Redis job store / horizontal scaling
 * Harbor-side "n scanners per artifact" (separate project)

@@ -32,8 +32,9 @@ type Job struct {
 	ID        string
 	Status    Status
 	Request   harbor.ScanRequest
-	Report    *harbor.ScanReport // set when Status == StatusFinished
-	Error     string             // set when Status == StatusFailed
+	Report    *harbor.ScanReport            // vulnerability report, set when Finished and one was requested
+	SBOMs     map[string]*harbor.SBOMReport // by SBOM media type, set when Finished and requested
+	Error     string                        // set when Status == StatusFailed
 	CreatedAt time.Time
 	UpdatedAt time.Time
 }
@@ -48,6 +49,9 @@ type Store interface {
 	SetRunning(id string) error
 	// SetReport stores the report and marks the job Finished.
 	SetReport(id string, report *harbor.ScanReport) error
+	// SetResult stores the vulnerability report (may be nil) and the SBOM
+	// reports (may be empty) and marks the job Finished.
+	SetResult(id string, report *harbor.ScanReport, sboms map[string]*harbor.SBOMReport) error
 	// SetError stores the message and marks the job Failed.
 	SetError(id string, msg string) error
 	// Cleanup removes Finished/Failed jobs whose UpdatedAt is older than
@@ -120,6 +124,14 @@ func (s *MemoryStore) SetReport(id string, report *harbor.ScanReport) error {
 	return s.update(id, func(j *Job) {
 		j.Status = StatusFinished
 		j.Report = report
+	})
+}
+
+func (s *MemoryStore) SetResult(id string, report *harbor.ScanReport, sboms map[string]*harbor.SBOMReport) error {
+	return s.update(id, func(j *Job) {
+		j.Status = StatusFinished
+		j.Report = report
+		j.SBOMs = sboms
 	})
 }
 
