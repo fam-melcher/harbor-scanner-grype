@@ -491,6 +491,7 @@ func TestCVSSSourceKey(t *testing.T) {
 		"3FF69D7A-14F2-4F67-A097-88DEE7810D18": "3ff69d7a-14f2-4f67-a097-88dee7810d18",
 		"":                                     "nvd",
 		"nvd@nist.gov":                         "nvd",
+		"other@nist.gov":                       "other@nist.gov",
 		"secalert_us@oracle.com":               "oracle",
 		"secalert@redhat.com":                  "redhat",
 		"security@ubuntu.com":                  "ubuntu",

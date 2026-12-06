@@ -29,14 +29,17 @@ func selectFixVersion(installed string, fixes []string, constraints []string) st
 	case 1:
 		return fixes[0]
 	}
-	format := constraintsFormat(constraints)
-	if installed == "" || !comparedFormat(format) {
+	if installed == "" {
 		return fixes[0]
 	}
 	for _, c := range constraints {
 		if v, ok := fixFromConstraint(installed, fixes, c); ok {
 			return v
 		}
+	}
+	format, ok := fallbackFormat(constraints)
+	if !ok {
+		return fixes[0]
 	}
 	if v, ok := fixSameBranch(installed, fixes, format); ok {
 		return v
@@ -67,14 +70,22 @@ func comparedFormat(format string) bool {
 	return false
 }
 
-// constraintsFormat returns the first format named by any constraint.
-func constraintsFormat(constraints []string) string {
+// fallbackFormat returns the format for the same-branch fallback: the
+// first compared format any constraint names, or "" when none names a
+// format. ok is false when formats are named but none is compared here.
+func fallbackFormat(constraints []string) (format string, ok bool) {
+	unsupported := false
 	for _, c := range constraints {
-		if f := constraintFormat(c); f != "" {
-			return f
+		f := constraintFormat(c)
+		switch {
+		case f == "":
+		case comparedFormat(f):
+			return f, true
+		default:
+			unsupported = true
 		}
 	}
-	return ""
+	return "", !unsupported
 }
 
 // fixFromConstraint evaluates a Grype version constraint such as
@@ -203,6 +214,11 @@ func fixSameBranch(installed string, fixes []string, format string) (string, boo
 }
 
 func firstNumber(format, v string) string {
+	if format == "python" || format == "pep440" {
+		if p, ok := parsePEP440(v); ok {
+			return strconv.Itoa(p.release[0])
+		}
+	}
 	_, rest := splitEpoch(v)
 	for _, t := range tokenize(normalize(format, rest)) {
 		if t.num {
@@ -247,7 +263,7 @@ func trimPrefix(v string) string {
 
 // goPrerelease matches Go toolchain versions with a glued pre-release tag
 // ("1.20rc1", "1.21beta2").
-var goPrerelease = regexp.MustCompile(`^(\d+(?:\.\d+)*)([A-Za-z][A-Za-z0-9.]*)$`)
+var goPrerelease = regexp.MustCompile(`^(\d+(?:\.\d+)*)([A-Za-z]+)\.?(\d*)$`)
 
 // legacyJava matches Java's old scheme ("1.8.0_512", "1.8.0"), which
 // Grype rewrites to the modern one ("8.0.512").
@@ -285,7 +301,14 @@ func normalize(format, v string) string {
 	}
 	switch format {
 	case "golang", "go":
-		v = goPrerelease.ReplaceAllString(v, "$1-$2")
+		// "1.20rc2" -> "1.20-rc.2", so the sequence number compares
+		// numerically (rc.2 < rc.10).
+		if m := goPrerelease.FindStringSubmatch(v); m != nil {
+			v = m[1] + "-" + m[2]
+			if m[3] != "" {
+				v += "." + m[3]
+			}
+		}
 	case "jvm":
 		if m := legacyJava.FindStringSubmatch(v); m != nil {
 			upd := m[3]

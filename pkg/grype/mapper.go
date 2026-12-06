@@ -401,7 +401,7 @@ var knownSources = map[string]string{
 // distinct sources never share a key.
 func cvssSourceKey(source string) string {
 	s := strings.ToLower(strings.TrimSpace(source))
-	if s == "" || strings.HasSuffix(s, "@nist.gov") {
+	if s == "" {
 		return "nvd"
 	}
 	if k, ok := knownSources[s]; ok {
