@@ -356,13 +356,32 @@ func trivyCVSS(cvss []Cvss) map[string]map[string]any {
 	return out
 }
 
+// knownSources maps well-known CVSS sources to short readable keys for
+// Harbor's CVSS3 column. Each key names exactly one source.
+var knownSources = map[string]string{
+	"nvd@nist.gov":                         "nvd",
+	"134c704f-9b21-4f2e-91b3-4a467353bcc0": "cisa-adp", // CISA ADP (Vulnrichment)
+	"secalert_us@oracle.com":               "oracle",
+	"secalert@redhat.com":                  "redhat",
+	"security@ubuntu.com":                  "ubuntu",
+	"cve_disclosure@tech.gov.sg":           "govtech-sg",
+	"security-advisories@github.com":       "github",
+	"cve@mitre.org":                        "mitre",
+	"disclosure@vulncheck.com":             "vulncheck",
+	"help@fluidattacks.com":                "fluidattacks",
+}
+
 // cvssSourceKey maps a Grype CVSS source to the key shown in Harbor's CVSS3
-// column: "nvd" for NVD or an empty source, else the source as Grype reports
-// it (lower-cased), so distinct sources never share a key.
+// column: known sources by table ("nvd", "cisa-adp", "redhat", ...), "nvd"
+// for an empty source, else the source as Grype reports it (lower-cased),
+// so distinct sources never share a key.
 func cvssSourceKey(source string) string {
 	s := strings.ToLower(strings.TrimSpace(source))
-	if s == "" || s == "nvd@nist.gov" {
+	if s == "" {
 		return "nvd"
+	}
+	if k, ok := knownSources[s]; ok {
+		return k
 	}
 	return s
 }

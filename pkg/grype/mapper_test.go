@@ -294,7 +294,7 @@ func TestMapCVSSVendorAttribute(t *testing.T) {
 	if len(got) != 2 {
 		t.Fatalf("want sources nvd and oracle, got %v", got)
 	}
-	oracle := got["secalert_us@oracle.com"]
+	oracle := got["oracle"]
 	if oracle["V3Score"] != 8.1 || oracle["V3Vector"] != "CVSS:3.1/AV:N" || oracle["V2Score"] != nil {
 		t.Errorf("oracle = %v", oracle)
 	}
@@ -458,11 +458,14 @@ func TestMapDeduplicatesCWEIDs(t *testing.T) {
 
 func TestCVSSSourceKeyKeepsDistinctSources(t *testing.T) {
 	for in, want := range map[string]string{
-		"":                         "nvd",
-		"NVD@nist.gov":             "nvd",
-		"secalert_us@oracle.com":   "secalert_us@oracle.com",
-		"cna@security.example.org": "cna@security.example.org",
-		"cna@security.example.net": "cna@security.example.net",
+		"":                                     "nvd",
+		"NVD@nist.gov":                         "nvd",
+		"secalert_us@oracle.com":               "oracle",
+		"134C704F-9B21-4F2E-91B3-4A467353BCC0": "cisa-adp",
+		"security-advisories@github.com":       "github",
+		"other@nist.gov":                       "other@nist.gov",
+		"cna@security.example.org":             "cna@security.example.org",
+		"cna@security.example.net":             "cna@security.example.net",
 	} {
 		if got := cvssSourceKey(in); got != want {
 			t.Errorf("cvssSourceKey(%q) = %q, want %q", in, got, want)
