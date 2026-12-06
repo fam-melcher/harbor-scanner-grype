@@ -26,6 +26,7 @@ const (
 	keyQueueTimeout     = "SCANNER_QUEUE_TIMEOUT"
 	keySyftPath         = "SCANNER_SYFT_PATH"
 	keySyftIncludeOwned = "SCANNER_SYFT_INCLUDE_OWNED_BINARIES"
+	keySBOMEnabled      = "SCANNER_SBOM_ENABLED"
 )
 
 // Config of the adapter process.
@@ -47,6 +48,7 @@ type Config struct {
 
 	SyftPath         string // SCANNER_SYFT_PATH, default "syft"
 	SyftIncludeOwned bool   // SCANNER_SYFT_INCLUDE_OWNED_BINARIES, default false
+	SBOMEnabled      bool   // SCANNER_SBOM_ENABLED, default true
 }
 
 // Getenv is the lookup function; tests override it. Empty string means unset.
@@ -69,7 +71,8 @@ func Load(getenv Getenv) (Config, error) {
 		MaxConcurrent:    2,
 		QueueTimeout:     30 * time.Minute,
 
-		SyftPath: "syft",
+		SyftPath:    "syft",
+		SBOMEnabled: true,
 	}
 
 	if v := getenv(keyAddr); v != "" {
@@ -124,6 +127,7 @@ func Load(getenv Getenv) (Config, error) {
 		{keyDBAutoUpdate, &c.DBAutoUpdate},
 		{keyPreferCVE, &c.PreferCVE},
 		{keySyftIncludeOwned, &c.SyftIncludeOwned},
+		{keySBOMEnabled, &c.SBOMEnabled},
 	}
 	for _, b := range bools {
 		v := getenv(b.key)

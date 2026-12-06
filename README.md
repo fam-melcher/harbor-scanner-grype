@@ -117,6 +117,7 @@ Everything is an environment variable.
 | `SCANNER_QUEUE_TIMEOUT` | `30m` | how long a job waits for a scan slot before it fails (`0` = no limit) |
 | `SCANNER_SYFT_INCLUDE_OWNED_BINARIES` | `false` | catalog with Syft first so binaries owned by an OS package (e.g. a Go binary shipped by an Alpine package) are scanned too, then run `grype sbom:`. Both steps share one scan slot and the scan timeout. Syft's Go symbol capture stays off, so Go findings are matched by module and toolchain version, not per called function |
 | `SCANNER_SYFT_PATH` | `syft` | path to the syft binary (`/usr/bin/syft` in the image) |
+| `SCANNER_SBOM_ENABLED` | `true` | advertise the `sbom` capability and generate SPDX / CycloneDX SBOMs with Syft (Harbor 2.11+ "Generate SBOM") |
 
 Registry credentials arrive per request from Harbor and are passed to the `grype` child process
 through its environment only. They are never written to disk or logged.
