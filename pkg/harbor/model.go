@@ -135,6 +135,7 @@ type VulnerabilityItem struct {
 	Layer            *Layer         `json:"layer,omitempty"`
 	PreferredCVSS    *CVSSDetails   `json:"preferred_cvss,omitempty"`
 	CweIDs           []string       `json:"cwe_ids,omitempty"`
+	Status           string         `json:"status,omitempty"`
 	VendorAttributes map[string]any `json:"vendor_attributes,omitempty"`
 }
 

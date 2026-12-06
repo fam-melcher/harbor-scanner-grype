@@ -57,7 +57,7 @@ func main() {
 		Scanner:       scanner,
 		RefreshAfter:  15,
 		DBUpdatedAt:   dbUpdatedAt,
-		MapperOptions: grype.MapperOptions{PreferCVE: cfg.PreferCVE},
+		MapperOptions: grype.MapperOptions{PreferCVE: cfg.PreferCVE, StatusFromFix: cfg.StatusFromFix},
 		Logger:        logger,
 	}, store, runner)
 

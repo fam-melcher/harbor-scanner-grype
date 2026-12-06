@@ -286,3 +286,44 @@ func TestMapPicksFixForInstalledBranch(t *testing.T) {
 		t.Errorf("fix_version = %q, want 21.0.13.1", got)
 	}
 }
+
+func TestFixStatus(t *testing.T) {
+	cases := []struct{ state, fix, want string }{
+		{"fixed", "1.2.3", "fixed in 1.2.3"},
+		{"fixed", "", "unknown"},
+		{"not-fixed", "", "not fixed"},
+		{"wont-fix", "", "won't fix"},
+		{"unknown", "", "unknown"},
+		{"", "", "unknown"},
+	}
+	for _, c := range cases {
+		if got := fixStatus(c.state, c.fix); got != c.want {
+			t.Errorf("fixStatus(%q,%q) = %q, want %q", c.state, c.fix, got, c.want)
+		}
+	}
+}
+
+func TestStatusFromFixGate(t *testing.T) {
+	doc := loadFixture(t)
+	on := mustMap(t, newTestMapper(), doc)
+	changed := false
+	for _, it := range on.Vulnerabilities {
+		if it.Status == "" {
+			t.Errorf("%s: empty status with StatusFromFix on", it.ID)
+		}
+		if (it.FixVersion != "") != (it.Status == "fixed in "+it.FixVersion) {
+			t.Errorf("%s: status %q does not follow fix version %q", it.ID, it.Status, it.FixVersion)
+		}
+		changed = true
+	}
+	if !changed {
+		t.Fatal("no items")
+	}
+	m := newTestMapper()
+	m.Options.StatusFromFix = false
+	for _, it := range mustMap(t, m, doc).Vulnerabilities {
+		if it.Status != "" {
+			t.Errorf("%s: status %q with StatusFromFix off", it.ID, it.Status)
+		}
+	}
+}

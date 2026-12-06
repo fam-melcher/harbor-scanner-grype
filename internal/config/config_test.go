@@ -13,7 +13,7 @@ func TestDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := Config{Addr: ":8080", GrypePath: "grype", ScanTimeout: 5 * time.Minute, JobTTL: time.Hour,
-		CleanupInterval: 5 * time.Minute, PreferCVE: true, LogLevel: "info"}
+		CleanupInterval: 5 * time.Minute, PreferCVE: true, LogLevel: "info", StatusFromFix: true}
 	if c != want {
 		t.Fatalf("defaults = %+v, want %+v", c, want)
 	}
@@ -24,7 +24,7 @@ func TestOverrides(t *testing.T) {
 		"SCANNER_API_ADDR": ":9000", "SCANNER_GRYPE_PATH": "/opt/grype", "SCANNER_SCAN_TIMEOUT": "90s",
 		"SCANNER_JOB_TTL": "0", "SCANNER_CLEANUP_INTERVAL": "1m", "SCANNER_REGISTRY_INSECURE_SKIP_TLS": "TRUE",
 		"SCANNER_REGISTRY_USE_HTTP": "1", "SCANNER_GRYPE_DB_AUTO_UPDATE": "true", "SCANNER_PREFER_CVE": "false",
-		"SCANNER_LOG_LEVEL": "debug",
+		"SCANNER_LOG_LEVEL": "debug", "SCANNER_STATUS_FROM_FIX": "false",
 	}))
 	if err != nil {
 		t.Fatal(err)
@@ -41,6 +41,7 @@ func TestInvalidValues(t *testing.T) {
 		"SCANNER_SCAN_TIMEOUT":               "soon",
 		"SCANNER_REGISTRY_INSECURE_SKIP_TLS": "yes",
 		"SCANNER_LOG_LEVEL":                  "loud",
+		"SCANNER_STATUS_FROM_FIX":            "maybe",
 	} {
 		if _, err := Load(env(map[string]string{k: v})); err == nil {
 			t.Errorf("%s=%q must be rejected", k, v)

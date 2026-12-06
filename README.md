@@ -102,6 +102,7 @@ Everything is an environment variable.
 | `SCANNER_GRYPE_DB_AUTO_UPDATE` | `false` | let grype refresh its DB per scan |
 | `SCANNER_PREFER_CVE` | `true` | report GHSA-only findings under their related CVE id |
 | `SCANNER_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
+| `SCANNER_STATUS_FROM_FIX` | `true` | set each finding's `status` from Grype's fix info (`fixed in <version>`, `not fixed`, `won't fix`, `unknown`). Harbor updates a stored finding on rescan only when severity or status changes, so this lets a new or corrected fix reach Harbor |
 
 Registry credentials arrive per request from Harbor and are passed to the `grype` child process
 through its environment only. They are never written to disk or logged.

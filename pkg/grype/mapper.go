@@ -15,10 +15,14 @@ type MapperOptions struct {
 	// first related CVE so Harbor CVE allowlists apply. The original ID is
 	// kept in vendor_attributes["grype_id"]. Default true.
 	PreferCVE bool
+	// StatusFromFix sets each item's status from Grype's fix info (see
+	// fixStatus), so a changed fix state or fix version reaches Harbor.
+	// Default true.
+	StatusFromFix bool
 }
 
 // DefaultMapperOptions returns the recommended options.
-func DefaultMapperOptions() MapperOptions { return MapperOptions{PreferCVE: true} }
+func DefaultMapperOptions() MapperOptions { return MapperOptions{PreferCVE: true, StatusFromFix: true} }
 
 // Mapper converts Grype output into Harbor reports.
 type Mapper struct {
@@ -50,6 +54,8 @@ const (
 //     branch (see selectFixVersion), empty if there is none
 //   - links = dataSource first, then urls, deduplicated, in order
 //   - preferred_cvss from the first CVSS 3.x and first CVSS 2.x entry
+//   - status from the fix state ("fixed in <version>", "not fixed",
+//     "won't fix", "unknown") when StatusFromFix is set
 //   - cwe_ids from cwes
 //   - report.Severity = highest item severity, SevUnknown if no items
 //   - items sorted by severity (desc), then id (asc), then package
@@ -64,7 +70,7 @@ func (m *Mapper) Map(doc *Document, artifact harbor.Artifact) *harbor.ScanReport
 			continue
 		}
 		index[key] = len(items)
-		items = append(items, newItem(match, id))
+		items = append(items, newItem(match, id, m.Options.StatusFromFix))
 	}
 	sort.Slice(items, func(i, j int) bool {
 		if items[i].Severity.Rank() != items[j].Severity.Rank() {
@@ -131,14 +137,15 @@ func pickID(match Match, preferCVE bool) string {
 	return id
 }
 
-func newItem(match Match, id string) harbor.VulnerabilityItem {
+func newItem(match Match, id string, statusFromFix bool) harbor.VulnerabilityItem {
 	v := match.Vulnerability
 	a := match.Artifact
-	return harbor.VulnerabilityItem{
+	fixVersion := selectFixVersion(a.Version, v.Fix.Versions, versionConstraints(match.MatchDetails))
+	item := harbor.VulnerabilityItem{
 		ID:               id,
 		Pkg:              a.Name,
 		Version:          a.Version,
-		FixVersion:       selectFixVersion(a.Version, v.Fix.Versions, versionConstraints(match.MatchDetails)),
+		FixVersion:       fixVersion,
 		Severity:         MapSeverity(v.Severity),
 		Description:      v.Description,
 		Links:            matchLinks(match),
@@ -147,6 +154,27 @@ func newItem(match Match, id string) harbor.VulnerabilityItem {
 		CweIDs:           cweIDs(v.CWEs),
 		VendorAttributes: vendorAttributes(v, a, match.MatchDetails, id),
 	}
+	if statusFromFix {
+		item.Status = fixStatus(v.Fix.State, fixVersion)
+	}
+	return item
+}
+
+// fixStatus renders Grype's fix info as a short Harbor status. Harbor
+// updates a stored finding on a rescan only when severity or status
+// changed, so the fix state and version are folded into the status.
+func fixStatus(state, fixVersion string) string {
+	switch strings.ToLower(state) {
+	case "fixed":
+		if fixVersion != "" {
+			return "fixed in " + fixVersion
+		}
+	case "not-fixed":
+		return "not fixed"
+	case "wont-fix":
+		return "won't fix"
+	}
+	return "unknown"
 }
 
 func vendorAttributes(v Vulnerability, a Package, details []MatchDetails, id string) map[string]any {
