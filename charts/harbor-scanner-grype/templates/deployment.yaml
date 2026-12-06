@@ -84,4 +84,9 @@ spec:
             {{- include "harbor-scanner-grype.dbMount" . | nindent 12 }}
       volumes:
         - name: grype-db
+          {{- if .Values.dbVolumeSizeLimit }}
+          emptyDir:
+            sizeLimit: {{ .Values.dbVolumeSizeLimit }}
+          {{- else }}
           emptyDir: {}
+          {{- end }}

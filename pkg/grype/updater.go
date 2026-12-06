@@ -11,7 +11,7 @@ import (
 // dbCLI is the part of CLIRunner the updater needs.
 type dbCLI interface {
 	UpdateDB(ctx context.Context) error
-	Version(ctx context.Context) (version string, dbBuilt time.Time, err error)
+	DBBuilt(ctx context.Context) (time.Time, error)
 }
 
 // DBUpdater refreshes the Grype vulnerability DB in-process on a schedule.
@@ -64,7 +64,7 @@ func (u *DBUpdater) Update(ctx context.Context) error {
 	if err := u.CLI.UpdateDB(ctx); err != nil {
 		return err
 	}
-	_, built, err := u.CLI.Version(ctx)
+	built, err := u.CLI.DBBuilt(ctx)
 	if err != nil {
 		return err
 	}

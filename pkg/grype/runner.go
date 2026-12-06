@@ -54,7 +54,7 @@ type CLIOptions struct {
 	Timeout         time.Duration // per scan, default 5m
 	InsecureSkipTLS bool          // GRYPE_REGISTRY_INSECURE_SKIP_TLS_VERIFY
 	UseHTTP         bool          // GRYPE_REGISTRY_INSECURE_USE_HTTP
-	DBAutoUpdate    bool          // GRYPE_DB_AUTO_UPDATE (default false: DB is refreshed by the container/cron, not per scan)
+	DBAutoUpdate    bool          // GRYPE_DB_AUTO_UPDATE (default false: the adapter refreshes the DB on an interval, not per scan)
 }
 
 // CLIRunner shells out to the grype binary.

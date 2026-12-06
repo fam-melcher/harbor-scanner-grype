@@ -93,6 +93,10 @@ Grype DB location env vars.
   value: {{ .Values.config.preferCVE | quote }}
 - name: SCANNER_LOG_LEVEL
   value: {{ .Values.config.logLevel | quote }}
+- name: SCANNER_GRYPE_DB_UPDATE_INTERVAL
+  value: {{ .Values.config.grypeDBUpdateInterval | quote }}
+- name: SCANNER_MAX_CONCURRENT
+  value: {{ .Values.config.maxConcurrent | quote }}
 {{ include "harbor-scanner-grype.dbEnv" . }}
 {{- end -}}
 

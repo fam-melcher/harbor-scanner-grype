@@ -26,10 +26,10 @@ func (f *fakeCLI) UpdateDB(ctx context.Context) error {
 	return f.updateErr
 }
 
-func (f *fakeCLI) Version(context.Context) (string, time.Time, error) {
+func (f *fakeCLI) DBBuilt(context.Context) (time.Time, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return "v0", f.built, nil
+	return f.built, nil
 }
 
 func TestUpdaterRefreshesBuildTime(t *testing.T) {
