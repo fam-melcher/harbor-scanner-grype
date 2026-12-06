@@ -35,18 +35,38 @@ func selectFixVersion(installed string, fixes []string, constraints []string) st
 			return v
 		}
 	}
-	if v, ok := fixSameBranch(installed, fixes); ok {
+	if v, ok := fixSameBranch(installed, fixes, constraintsFormat(constraints)); ok {
 		return v
 	}
 	return fixes[0]
 }
 
-var formatSuffix = regexp.MustCompile(`\s*\([^()]*\)\s*$`)
+var formatSuffix = regexp.MustCompile(`\s*\(([^()]*)\)\s*$`)
+
+// constraintFormat returns the version format Grype appends to a
+// constraint, lower-cased ("jvm", "deb", "semantic", ...), or "".
+func constraintFormat(constraint string) string {
+	if m := formatSuffix.FindStringSubmatch(constraint); m != nil {
+		return strings.ToLower(strings.TrimSpace(m[1]))
+	}
+	return ""
+}
+
+// constraintsFormat returns the first format named by any constraint.
+func constraintsFormat(constraints []string) string {
+	for _, c := range constraints {
+		if f := constraintFormat(c); f != "" {
+			return f
+		}
+	}
+	return ""
+}
 
 // fixFromConstraint evaluates a Grype version constraint such as
 // ">= 12, < 17.0.21.1||>= 18, < 21.0.13.1 (jvm)" and returns the fix
 // version closing the segment that contains installed.
 func fixFromConstraint(installed string, fixes []string, constraint string) (string, bool) {
+	format := constraintFormat(constraint)
 	constraint = strings.TrimSpace(formatSuffix.ReplaceAllString(constraint, ""))
 	if constraint == "" {
 		return "", false
@@ -56,7 +76,7 @@ func fixFromConstraint(installed string, fixes []string, constraint string) (str
 		if !ok {
 			return "", false // unparsable: do not guess from part of it
 		}
-		if !satisfies(installed, bounds) {
+		if !satisfies(format, installed, bounds) {
 			continue
 		}
 		for _, b := range bounds {
@@ -64,7 +84,7 @@ func fixFromConstraint(installed string, fixes []string, constraint string) (str
 				continue
 			}
 			for _, f := range fixes {
-				if compareVersions(f, b.version) == 0 && compareVersions(f, installed) > 0 {
+				if compareVersions(format, f, b.version) == 0 && compareVersions(format, f, installed) > 0 {
 					return f, true
 				}
 			}
@@ -103,9 +123,9 @@ func parseSegment(seg string) ([]bound, bool) {
 	return out, len(out) > 0
 }
 
-func satisfies(v string, bounds []bound) bool {
+func satisfies(format, v string, bounds []bound) bool {
 	for _, b := range bounds {
-		c := compareVersions(v, b.version)
+		c := compareVersions(format, v, b.version)
 		var ok bool
 		switch b.op {
 		case ">=":
@@ -130,17 +150,17 @@ func satisfies(v string, bounds []bound) bool {
 
 // fixSameBranch returns the smallest fix greater than installed that shares
 // its first numeric component.
-func fixSameBranch(installed string, fixes []string) (string, bool) {
+func fixSameBranch(installed string, fixes []string, format string) (string, bool) {
 	major := firstNumber(installed)
 	if major == "" {
 		return "", false
 	}
 	best, found := "", false
 	for _, f := range fixes {
-		if firstNumber(f) != major || compareVersions(f, installed) <= 0 {
+		if firstNumber(f) != major || compareVersions(format, f, installed) <= 0 {
 			continue
 		}
-		if !found || compareVersions(f, best) < 0 {
+		if !found || compareVersions(format, f, best) < 0 {
 			best, found = f, true
 		}
 	}
@@ -149,7 +169,7 @@ func fixSameBranch(installed string, fixes []string) (string, bool) {
 
 func firstNumber(v string) string {
 	_, rest := splitEpoch(v)
-	for _, t := range tokenize(rest) {
+	for _, t := range tokenize(trimPrefix(rest)) {
 		if t.num {
 			return strconv.Itoa(t.n)
 		}
@@ -177,14 +197,55 @@ func splitEpoch(v string) (int, string) {
 	return 0, v
 }
 
-// tokenize splits into runs of digits and runs of letters; every other
-// character separates. Build metadata after "+" (Java "21.0.13+9-LTS")
-// is dropped, since it does not take part in ordering.
-func tokenize(v string) []token {
-	v = strings.TrimPrefix(strings.ToLower(strings.TrimSpace(v)), "v")
-	if i := strings.IndexByte(v, '+'); i >= 0 {
-		v = v[:i]
+// trimPrefix lower-cases v and removes a leading "v" or Go's "go"
+// ("go1.21.5") in front of a digit.
+func trimPrefix(v string) string {
+	v = strings.ToLower(strings.TrimSpace(v))
+	for _, p := range []string{"go", "v"} {
+		if rest, ok := strings.CutPrefix(v, p); ok && rest != "" && unicode.IsDigit(rune(rest[0])) {
+			return rest
+		}
 	}
+	return v
+}
+
+// keepsPlus reports formats in which "+" is part of the ordered version
+// (Debian "1.0-1+deb12u1", RPM). Elsewhere "+" starts build metadata
+// (semver, Java "21.0.13+9-LTS"), which does not take part in ordering.
+func keepsPlus(format string) bool {
+	switch format {
+	case "deb", "dpkg", "rpm":
+		return true
+	}
+	return false
+}
+
+// hasPrerelease reports semver-like formats, in which a "-" suffix marks
+// a pre-release that sorts below the release ("2.0.0-rc.1" < "2.0.0").
+// Distro formats are excluded: there "-r1" or "-1" is a revision.
+func hasPrerelease(format string) bool {
+	switch format {
+	case "semantic", "semver", "golang", "go", "jvm":
+		return true
+	}
+	return false
+}
+
+// normalize prepares a version for tokenizing: prefix removed and, where
+// the format allows, build metadata after "+" dropped.
+func normalize(format, v string) string {
+	v = trimPrefix(v)
+	if !keepsPlus(format) {
+		if i := strings.IndexByte(v, '+'); i >= 0 {
+			v = v[:i]
+		}
+	}
+	return v
+}
+
+// tokenize splits into runs of digits and runs of letters; every other
+// character separates.
+func tokenize(v string) []token {
 	var toks []token
 	var cur []rune
 	curNum := false
@@ -227,16 +288,36 @@ func tokenize(v string) []token {
 }
 
 // compareVersions orders two version strings of the formats Grype reports
-// (semver, Java, apk, deb, rpm, Python). Numeric runs compare numerically,
-// missing numeric runs count as 0, a numeric run outranks a letter run, and
-// a letter run outranks a missing one. It returns -1, 0 or 1.
-func compareVersions(a, b string) int {
+// (semver, Go, Java, apk, deb, rpm, Python); format is Grype's name for it,
+// "" when unknown. Numeric runs compare numerically, missing numeric runs
+// count as 0, a numeric run outranks a letter run, and a letter run
+// outranks a missing one. In semver-like formats a "-" pre-release sorts
+// below the release. It returns -1, 0 or 1.
+func compareVersions(format, a, b string) int {
 	ea, ra := splitEpoch(a)
 	eb, rb := splitEpoch(b)
 	if ea != eb {
 		return cmpInt(ea, eb)
 	}
-	ta, tb := tokenize(ra), tokenize(rb)
+	ra, rb = normalize(format, ra), normalize(format, rb)
+	if !hasPrerelease(format) {
+		return compareTokens(tokenize(ra), tokenize(rb))
+	}
+	ca, pa, hasA := strings.Cut(ra, "-")
+	cb, pb, hasB := strings.Cut(rb, "-")
+	if c := compareTokens(tokenize(ca), tokenize(cb)); c != 0 {
+		return c
+	}
+	switch {
+	case hasA && !hasB:
+		return -1
+	case !hasA && hasB:
+		return 1
+	}
+	return compareTokens(tokenize(pa), tokenize(pb))
+}
+
+func compareTokens(ta, tb []token) int {
 	for i := 0; i < len(ta) || i < len(tb); i++ {
 		switch {
 		case i >= len(ta):
