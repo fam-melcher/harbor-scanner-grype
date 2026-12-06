@@ -350,17 +350,8 @@ const AttrCVSS = "CVSS"
 // without any score are left out; nil when nothing remains.
 func trivyCVSS(cvss []Cvss) map[string]map[string]any {
 	out := map[string]map[string]any{}
-	owner := map[string]string{} // key -> normalized source that claimed it
 	for _, c := range cvss {
 		key := cvssSourceKey(c.Source)
-		src := strings.ToLower(strings.TrimSpace(c.Source))
-		if src == "" {
-			src = "nvd@nist.gov"
-		}
-		if o, ok := owner[key]; ok && o != src {
-			continue // two sources, one key: keep the first
-		}
-		owner[key] = src
 		e := out[key]
 		if e == nil {
 			e = map[string]any{}
@@ -381,10 +372,11 @@ func trivyCVSS(cvss []Cvss) map[string]map[string]any {
 	return out
 }
 
-// knownSources maps well-known CVSS sources to short readable keys.
+// knownSources maps well-known CVSS sources to short readable keys for
+// Harbor's CVSS3 column. Each key names exactly one source.
 var knownSources = map[string]string{
-	"134c704f-9b21-4f2e-91b3-4a467353bcc0": "cisa-adp", // CISA ADP (Vulnrichment)
 	"nvd@nist.gov":                         "nvd",
+	"134c704f-9b21-4f2e-91b3-4a467353bcc0": "cisa-adp", // CISA ADP (Vulnrichment)
 	"secalert_us@oracle.com":               "oracle",
 	"secalert@redhat.com":                  "redhat",
 	"security@ubuntu.com":                  "ubuntu",
@@ -396,9 +388,9 @@ var knownSources = map[string]string{
 }
 
 // cvssSourceKey maps a Grype CVSS source to the key shown in Harbor's CVSS3
-// column: known sources by table ("nvd", "cisa-adp", "redhat", ...), an
-// empty source is "nvd", and any other source keeps its full name, so
-// distinct sources never share a key.
+// column: known sources by table ("nvd", "cisa-adp", "redhat", ...), "nvd"
+// for an empty source, else the source as Grype reports it (lower-cased),
+// so distinct sources never share a key.
 func cvssSourceKey(source string) string {
 	s := strings.ToLower(strings.TrimSpace(source))
 	if s == "" {
