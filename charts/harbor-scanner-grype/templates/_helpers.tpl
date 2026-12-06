@@ -101,6 +101,8 @@ Grype DB location env vars.
   value: {{ .Values.config.queueTimeout | quote }}
 - name: SCANNER_SYFT_INCLUDE_OWNED_BINARIES
   value: {{ .Values.config.syftIncludeOwnedBinaries | quote }}
+- name: TMPDIR
+  value: /tmp
 {{ include "harbor-scanner-grype.dbEnv" . }}
 {{- end -}}
 
