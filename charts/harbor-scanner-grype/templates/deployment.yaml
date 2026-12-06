@@ -91,12 +91,17 @@ spec:
           {{- end }}
           volumeMounts:
             {{- include "harbor-scanner-grype.dbMount" . | nindent 12 }}
+            {{- if ne (clean .Values.dbCacheDir) "/tmp" }}
             # Syft's SBOMs are temporary files; the root filesystem is read-only.
+            # With dbCacheDir at /tmp, the DB volume is already writable there.
             - name: tmp
               mountPath: /tmp
+            {{- end }}
       volumes:
+        {{- if ne (clean .Values.dbCacheDir) "/tmp" }}
         - name: tmp
           emptyDir: {}
+        {{- end }}
         - name: grype-db
           {{- if .Values.dbVolumeSizeLimit }}
           emptyDir:
