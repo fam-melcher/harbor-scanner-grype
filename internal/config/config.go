@@ -24,6 +24,8 @@ const (
 	keyDBUpdateInterval = "SCANNER_GRYPE_DB_UPDATE_INTERVAL"
 	keyMaxConcurrent    = "SCANNER_MAX_CONCURRENT"
 	keyQueueTimeout     = "SCANNER_QUEUE_TIMEOUT"
+	keySyftPath         = "SCANNER_SYFT_PATH"
+	keySyftIncludeOwned = "SCANNER_SYFT_INCLUDE_OWNED_BINARIES"
 )
 
 // Config of the adapter process.
@@ -42,6 +44,9 @@ type Config struct {
 	DBUpdateInterval time.Duration // SCANNER_GRYPE_DB_UPDATE_INTERVAL, default 6h; 0 disables periodic updates
 	MaxConcurrent    int           // SCANNER_MAX_CONCURRENT, default 2; at least 1
 	QueueTimeout     time.Duration // SCANNER_QUEUE_TIMEOUT, default 30m; how long a job waits for a scan slot, 0 = no limit
+
+	SyftPath         string // SCANNER_SYFT_PATH, default "syft"
+	SyftIncludeOwned bool   // SCANNER_SYFT_INCLUDE_OWNED_BINARIES, default false
 }
 
 // Getenv is the lookup function; tests override it. Empty string means unset.
@@ -63,6 +68,8 @@ func Load(getenv Getenv) (Config, error) {
 		DBUpdateInterval: 6 * time.Hour,
 		MaxConcurrent:    2,
 		QueueTimeout:     30 * time.Minute,
+
+		SyftPath: "syft",
 	}
 
 	if v := getenv(keyAddr); v != "" {
@@ -70,6 +77,9 @@ func Load(getenv Getenv) (Config, error) {
 	}
 	if v := getenv(keyGrypePath); v != "" {
 		c.GrypePath = v
+	}
+	if v := getenv(keySyftPath); v != "" {
+		c.SyftPath = v
 	}
 
 	durations := []struct {
@@ -113,6 +123,7 @@ func Load(getenv Getenv) (Config, error) {
 		{keyUseHTTP, &c.UseHTTP},
 		{keyDBAutoUpdate, &c.DBAutoUpdate},
 		{keyPreferCVE, &c.PreferCVE},
+		{keySyftIncludeOwned, &c.SyftIncludeOwned},
 	}
 	for _, b := range bools {
 		v := getenv(b.key)

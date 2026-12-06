@@ -40,6 +40,9 @@ config:
   maxConcurrent: 2
   # How long a job waits for a scan slot before it fails.
   queueTimeout: 30m
+  # Catalog with Syft first, keeping binaries owned by OS packages (a Go
+  # binary shipped by a distro package), then scan that SBOM with Grype.
+  syftIncludeOwnedBinaries: false
 
 # Size limit of the emptyDir that holds the Grype DB, e.g. 10Gi. An update
 # needs room for the old and the new database at once; a limit that is too
