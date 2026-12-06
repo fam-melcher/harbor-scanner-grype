@@ -20,6 +20,7 @@ const (
 	keyDBAutoUpdate    = "SCANNER_GRYPE_DB_AUTO_UPDATE"
 	keyPreferCVE       = "SCANNER_PREFER_CVE"
 	keyLogLevel        = "SCANNER_LOG_LEVEL"
+	keyStatusFromFix   = "SCANNER_STATUS_FROM_FIX"
 )
 
 // Config of the adapter process.
@@ -34,6 +35,7 @@ type Config struct {
 	DBAutoUpdate    bool          // SCANNER_GRYPE_DB_AUTO_UPDATE, default false
 	PreferCVE       bool          // SCANNER_PREFER_CVE, default true
 	LogLevel        string        // SCANNER_LOG_LEVEL, default "info" (debug|info|warn|error)
+	StatusFromFix   bool          // SCANNER_STATUS_FROM_FIX, default true
 }
 
 // Getenv is the lookup function; tests override it. Empty string means unset.
@@ -51,6 +53,7 @@ func Load(getenv Getenv) (Config, error) {
 		CleanupInterval: 5 * time.Minute,
 		PreferCVE:       true,
 		LogLevel:        "info",
+		StatusFromFix:   true,
 	}
 
 	if v := getenv(keyAddr); v != "" {
@@ -88,6 +91,7 @@ func Load(getenv Getenv) (Config, error) {
 		{keyUseHTTP, &c.UseHTTP},
 		{keyDBAutoUpdate, &c.DBAutoUpdate},
 		{keyPreferCVE, &c.PreferCVE},
+		{keyStatusFromFix, &c.StatusFromFix},
 	}
 	for _, b := range bools {
 		v := getenv(b.key)

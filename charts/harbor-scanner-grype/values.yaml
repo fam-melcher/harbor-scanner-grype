@@ -33,6 +33,9 @@ config:
   grypeDBAutoUpdate: false
   preferCVE: true
   logLevel: info
+  # Set each finding's status from Grype's fix info, so fix changes reach
+  # Harbor on rescans.
+  statusFromFix: true
 
 # The adapter has no auth of its own; the ServiceAccount is for the cluster
 # network policy / pod identity, not for pulling images.

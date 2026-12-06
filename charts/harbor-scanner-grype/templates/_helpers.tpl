@@ -93,6 +93,8 @@ Grype DB location env vars.
   value: {{ .Values.config.preferCVE | quote }}
 - name: SCANNER_LOG_LEVEL
   value: {{ .Values.config.logLevel | quote }}
+- name: SCANNER_STATUS_FROM_FIX
+  value: {{ .Values.config.statusFromFix | quote }}
 {{ include "harbor-scanner-grype.dbEnv" . }}
 {{- end -}}
 
