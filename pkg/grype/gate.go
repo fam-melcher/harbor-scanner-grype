@@ -52,6 +52,10 @@ func (g *Gate) wait(ctx context.Context) error {
 func (g *Gate) AcquireScan(ctx context.Context) (release func(), err error) {
 	for {
 		g.mu.Lock()
+		if err := ctx.Err(); err != nil {
+			g.mu.Unlock()
+			return nil, err
+		}
 		if !g.updating && g.waiting == 0 && g.active < g.max {
 			g.active++
 			g.mu.Unlock()
@@ -77,6 +81,12 @@ func (g *Gate) AcquireExclusive(ctx context.Context) (release func(), err error)
 	g.mu.Lock()
 	g.waiting++
 	for {
+		if err := ctx.Err(); err != nil {
+			g.waiting--
+			g.broadcast()
+			g.mu.Unlock()
+			return nil, err
+		}
 		if !g.updating && g.active == 0 {
 			g.waiting--
 			g.updating = true

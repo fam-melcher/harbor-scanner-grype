@@ -95,3 +95,20 @@ func TestGateExclusiveTimeoutUnblocksScans(t *testing.T) {
 		t.Fatalf("scan after abandoned update wait: %v", err)
 	}
 }
+
+func TestGateRefusesExpiredContext(t *testing.T) {
+	g := NewGate(1)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := g.AcquireScan(ctx); err == nil {
+		t.Fatal("AcquireScan with a canceled context must fail even with a free slot")
+	}
+	if _, err := g.AcquireExclusive(ctx); err == nil {
+		t.Fatal("AcquireExclusive with a canceled context must fail")
+	}
+	release, err := g.AcquireScan(context.Background())
+	if err != nil {
+		t.Fatalf("slot must still be free: %v", err)
+	}
+	release()
+}
