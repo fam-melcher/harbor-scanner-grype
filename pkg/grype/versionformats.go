@@ -45,6 +45,25 @@ func debOrder(c byte) int {
 
 func isDigitByte(c byte) bool { return c >= '0' && c <= '9' }
 
+// isDigits reports a non-empty run of ASCII digits; "-1" or "+1" is not one.
+func isDigits(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if !isDigitByte(s[i]) {
+			return false
+		}
+	}
+	return s != ""
+}
+
+// compareDigits orders two ASCII digit runs numerically, of any length.
+func compareDigits(a, b string) int {
+	a, b = strings.TrimLeft(a, "0"), strings.TrimLeft(b, "0")
+	if c := cmpInt(len(a), len(b)); c != 0 {
+		return c
+	}
+	return strings.Compare(a, b)
+}
+
 // verrevcmp is dpkg's comparison of one version part: alternating runs of
 // non-digits (compared by debOrder) and digits (compared numerically).
 func verrevcmp(a, b string) int {
@@ -187,16 +206,15 @@ func pep440Public(v string) string {
 // lexically; with an equal prefix the longer label is greater.
 func compareLocal(a, b []string) int {
 	for i := 0; i < len(a) && i < len(b); i++ {
-		na, errA := strconv.Atoi(a[i])
-		nb, errB := strconv.Atoi(b[i])
+		numA, numB := isDigits(a[i]), isDigits(b[i])
 		switch {
-		case errA == nil && errB == nil:
-			if c := cmpInt(na, nb); c != 0 {
+		case numA && numB:
+			if c := compareDigits(a[i], b[i]); c != 0 {
 				return c
 			}
-		case errA == nil:
+		case numA:
 			return 1
-		case errB == nil:
+		case numB:
 			return -1
 		default:
 			if c := strings.Compare(a[i], b[i]); c != 0 {
@@ -213,16 +231,15 @@ func compareLocal(a, b []string) int {
 func compareSemverPre(a, b string) int {
 	pa, pb := strings.Split(a, "."), strings.Split(b, ".")
 	for i := 0; i < len(pa) && i < len(pb); i++ {
-		na, errA := strconv.Atoi(pa[i])
-		nb, errB := strconv.Atoi(pb[i])
+		numA, numB := isDigits(pa[i]), isDigits(pb[i])
 		switch {
-		case errA == nil && errB == nil:
-			if c := cmpInt(na, nb); c != 0 {
+		case numA && numB:
+			if c := compareDigits(pa[i], pb[i]); c != 0 {
 				return c
 			}
-		case errA == nil:
+		case numA:
 			return -1
-		case errB == nil:
+		case numB:
 			return 1
 		default:
 			if c := strings.Compare(pa[i], pb[i]); c != 0 {
