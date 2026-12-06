@@ -148,6 +148,11 @@ func TestDBBuilt(t *testing.T) {
 
 	f.stdout = []byte(`{"built":"","valid":false}`)
 	if _, err := r.DBBuilt(context.Background()); err == nil {
-		t.Fatal("invalid DB must be an error")
+		t.Fatal("missing DB must be an error")
+	}
+
+	f.stdout = []byte(`{"built":"2026-12-04T06:21:49Z","valid":false}`)
+	if _, err := r.DBBuilt(context.Background()); err == nil {
+		t.Fatal("installed but invalid DB must be an error")
 	}
 }

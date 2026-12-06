@@ -1,7 +1,6 @@
 package grype
 
 import (
-	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -331,8 +330,10 @@ func preferredCVSS(cvss []Cvss) *harbor.CVSSDetails {
 
 func cweIDs(cwes []CWE) []string {
 	ids := make([]string, 0, len(cwes))
+	seen := map[string]bool{}
 	for _, c := range cwes {
-		if c.ID != "" {
+		if c.ID != "" && !seen[c.ID] {
+			seen[c.ID] = true
 			ids = append(ids, c.ID)
 		}
 	}
@@ -394,49 +395,17 @@ var knownSources = map[string]string{
 	"help@fluidattacks.com":                "fluidattacks",
 }
 
-var uuidRe = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
-
-// secondLevel lists generic second-level labels ("co.uk", "gov.sg").
-var secondLevel = map[string]bool{"co": true, "com": true, "gov": true, "org": true, "net": true, "edu": true, "ac": true}
-
-// cvssSourceKey maps a Grype CVSS source to a short key for Harbor's CVSS3
-// column: known sources by table ("nvd", "cisa-adp", "redhat", ...), an empty
-// source is "nvd", other UUIDs (CNA org IDs) are "cna", and e-mail addresses
-// become the label of the registrable domain.
+// cvssSourceKey maps a Grype CVSS source to the key shown in Harbor's CVSS3
+// column: known sources by table ("nvd", "cisa-adp", "redhat", ...), an
+// empty source is "nvd", and any other source keeps its full name, so
+// distinct sources never share a key.
 func cvssSourceKey(source string) string {
 	s := strings.ToLower(strings.TrimSpace(source))
-	if s == "" {
+	if s == "" || strings.HasSuffix(s, "@nist.gov") {
 		return "nvd"
 	}
 	if k, ok := knownSources[s]; ok {
 		return k
 	}
-	if uuidRe.MatchString(s) {
-		return "cna"
-	}
-	if strings.HasSuffix(s, "@nist.gov") {
-		return "nvd"
-	}
-	if i := strings.LastIndexByte(s, '@'); i >= 0 {
-		s = s[i+1:]
-	}
-	labels := strings.Split(s, ".")
-	n := len(labels)
-	pick := labels[0]
-	switch {
-	case n >= 3 && secondLevel[labels[n-2]]:
-		pick = labels[n-3]
-	case n >= 2:
-		pick = labels[n-2]
-	}
-	key := strings.Map(func(r rune) rune {
-		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-' {
-			return r
-		}
-		return '-'
-	}, pick)
-	if strings.Trim(key, "-") == "" {
-		return "nvd"
-	}
-	return key
+	return s
 }

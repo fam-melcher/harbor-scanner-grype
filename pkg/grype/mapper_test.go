@@ -488,7 +488,7 @@ func TestEffectiveDescriptionOrder(t *testing.T) {
 func TestCVSSSourceKey(t *testing.T) {
 	for in, want := range map[string]string{
 		"134c704f-9b21-4f2e-91b3-4a467353bcc0": "cisa-adp",
-		"3FF69D7A-14F2-4F67-A097-88DEE7810D18": "cna",
+		"3FF69D7A-14F2-4F67-A097-88DEE7810D18": "3ff69d7a-14f2-4f67-a097-88dee7810d18",
 		"":                                     "nvd",
 		"nvd@nist.gov":                         "nvd",
 		"secalert_us@oracle.com":               "oracle",
@@ -496,9 +496,9 @@ func TestCVSSSourceKey(t *testing.T) {
 		"security@ubuntu.com":                  "ubuntu",
 		"cve_disclosure@tech.gov.sg":           "govtech-sg",
 		"security-advisories@github.com":       "github",
-		"cvd@cert.pl":                          "cert",
-		"psirt@example.co.uk":                  "example",
-		"someone@sub.vendor.com":               "vendor",
+		"cvd@cert.pl":                          "cvd@cert.pl",
+		"psirt@example.co.uk":                  "psirt@example.co.uk",
+		"someone@sub.vendor.com":               "someone@sub.vendor.com",
 	} {
 		if got := cvssSourceKey(in); got != want {
 			t.Errorf("cvssSourceKey(%q) = %q, want %q", in, got, want)
@@ -506,14 +506,15 @@ func TestCVSSSourceKey(t *testing.T) {
 	}
 }
 
-func TestTrivyCVSSKeepsFirstOnKeyCollision(t *testing.T) {
+func TestTrivyCVSSKeepsDistinctSources(t *testing.T) {
 	got := trivyCVSS([]Cvss{
 		{Source: "3ff69d7a-14f2-4f67-a097-88dee7810d18", Version: "3.1", Vector: "first", Metrics: CvssMetrics{BaseScore: 5}},
 		{Source: "56096609-bc02-44d5-8c89-cc887c27f7bb", Version: "3.1", Vector: "second", Metrics: CvssMetrics{BaseScore: 9}},
-		{Source: "56096609-bc02-44d5-8c89-cc887c27f7bb", Version: "2.0", Vector: "v2", Metrics: CvssMetrics{BaseScore: 9}},
+		{Source: "cna@security.example.org", Version: "3.1", Vector: "third", Metrics: CvssMetrics{BaseScore: 7}},
+		{Source: "cna@security.example.net", Version: "3.1", Vector: "fourth", Metrics: CvssMetrics{BaseScore: 6}},
 	})
-	if len(got) != 1 || got["cna"]["V3Score"] != 5.0 || got["cna"]["V2Score"] != nil {
-		t.Errorf("first source must keep the key: %v", got)
+	if len(got) != 4 || got["56096609-bc02-44d5-8c89-cc887c27f7bb"]["V3Score"] != 9.0 || got["cna@security.example.net"]["V3Score"] != 6.0 {
+		t.Errorf("every source must keep its score: %v", got)
 	}
 }
 
@@ -526,5 +527,22 @@ func TestMapV4OnlyHasNoScore(t *testing.T) {
 	}
 	if _, has := it.VendorAttributes[AttrCVSS]; has {
 		t.Errorf("v4-only must not produce CVSS vendor attribute: %v", it.VendorAttributes[AttrCVSS])
+	}
+}
+
+// Real Grype output names the CWE identifier "cwe".
+func TestMapCWEIDsFromRealOutput(t *testing.T) {
+	rep := mustMap(t, newTestMapper(), loadDistroFixture(t))
+	for id, want := range map[string]string{"CVE-2026-4738": "CWE-119", "CVE-2026-121758": "CWE-126"} {
+		if got := findItem(t, rep, id).CweIDs; len(got) != 1 || got[0] != want {
+			t.Errorf("%s: cwe_ids = %q, want [%s]", id, got, want)
+		}
+	}
+}
+
+func TestMapDeduplicatesCWEIDs(t *testing.T) {
+	got := cweIDs([]CWE{{ID: "CWE-79", Source: "nvd@nist.gov"}, {ID: "CWE-79", Source: "security@ubuntu.com"}, {ID: "CWE-20"}})
+	if len(got) != 2 || got[0] != "CWE-79" || got[1] != "CWE-20" {
+		t.Errorf("cwe_ids = %q", got)
 	}
 }

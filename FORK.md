@@ -81,6 +81,15 @@ Report-mapping bugs in `pkg/grype/mapper.go`, present upstream, fixed here (v0.3
    other e-mail addresses become the registrable domain's label. If two sources share a key, the
    first keeps it.
 
+7. **CWE IDs** (v0.5.1). Grype writes `vulnerability.cwes[]` as `{cve, cwe, source, type}`; the model
+   decoded `id`, so every CWE ID was empty. The model reads `cwe`; repeated IDs are reported once.
+
+Changes from the upstream review (v0.5.1): fix-version selection compares versions by the format
+Grype names in the constraint (dpkg ordering for `deb`, PEP 440 for `python`, SemVer pre-release
+rules for `semantic`, `golang` and `jvm`, legacy Java `1.8.0_512` as `8.0.512`); for `apk` and
+`rpm` the first `fix.versions` entry is kept. CVSS sources outside the table of known sources keep
+their full name as key instead of a shortened label, so two sources can no longer share a key.
+
 Known limit: CVSS v4-only findings (e.g. CVE-2026-4738) show no score. Harbor 2.15.4's report model
 (`preferred_cvss`) and portal only know CVSS v3 and v2, and v4 is deliberately not put into v3 fields.
 
