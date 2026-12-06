@@ -47,7 +47,10 @@ func TestSelectFixVersion(t *testing.T) {
 		{"go stdlib prefix, no constraint", "go1.21.5", []string{"1.20.14", "1.21.7"}, nil, "1.21.7"},
 		{"debian security revisions", "1.0-1+deb12u1", []string{"1.0-1+deb11u3", "1.0-1+deb12u2"}, []string{">= 1.0-1+deb12u1, < 1.0-1+deb12u2 (deb)"}, "1.0-1+deb12u2"},
 		{"semver pre-release below release", "2.0.0-rc.1", []string{"1.5.0", "2.0.0"}, []string{"< 1.5.0||>= 2.0.0-rc.0, < 2.0.0 (semantic)"}, "2.0.0"},
-		{"apk revision above release", "3.5.10-r1", []string{"3.5.10-r0", "3.5.10-r2"}, []string{"< 3.5.10-r2 (apk)"}, "3.5.10-r2"},
+		{"apk format keeps the first entry", "3.5.10-r1", []string{"3.5.10-r0", "3.5.10-r2"}, []string{"< 3.5.10-r2 (apk)"}, "3.5.10-r0"},
+		{"rpm format keeps the first entry", "3:4.19.0-1.el7_5", []string{"4.18.0-1.el7", "4.21.0-1.el7"}, []string{"< 4.21.0-1.el7 (rpm)"}, "4.18.0-1.el7"},
+		{"semver pre-release is case-sensitive", "1.0.0-BETA", []string{"1.0.0-alpha", "1.0.1"}, []string{"< 1.0.0-alpha (semantic)"}, "1.0.0-alpha"},
+		{"go glued pre-release", "go1.20rc1", []string{"1.19.5", "1.20"}, []string{"< 1.19.5||>= 1.20beta1, < 1.20 (golang)"}, "1.20"},
 		{"python local labels", "2.0.0+cgr.1", []string{"2.0.0+cgr.1", "2.0.0+cgr.2"}, []string{"< 2.0.0+cgr.2 (python)"}, "2.0.0+cgr.2"},
 		{"python pre-release", "2.0.0rc1", []string{"1.5.0", "2.0.0"}, []string{"< 1.5.0||>= 2.0.0rc0, < 2.0.0 (python)"}, "2.0.0"},
 		{"debian tilde backport", "2.0-1~deb12u1", []string{"1.0-2", "2.0-1"}, []string{"< 1.0-2||>= 2.0-1~deb12u1, < 2.0-1 (deb)"}, "2.0-1"},
@@ -109,6 +112,9 @@ func TestCompareVersions(t *testing.T) {
 		{"semantic", "1.0.0-alpha.1", "1.0.0-alpha.beta", -1},
 		{"semantic", "1.0.0-beta.2", "1.0.0-beta.11", -1},
 		{"semantic", "1.0.0-rc.1", "1.0.0", -1},
+		{"semantic", "1.0.0-BETA", "1.0.0-alpha", -1},
+		{"golang", "go1.20rc1", "1.20", -1},
+		{"golang", "1.20beta1", "1.20rc1", -1},
 	}
 	for _, tc := range tests {
 		got := compareVersions(tc.format, tc.a, tc.b)

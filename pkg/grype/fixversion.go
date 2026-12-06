@@ -19,7 +19,9 @@ import (
 //     first numeric component;
 //  3. the first fix version.
 //
-// Lists of zero or one entry are returned unchanged.
+// Lists of zero or one entry are returned unchanged. Steps 1 and 2 run only
+// for version formats compared faithfully here (see comparedFormat); for
+// any other format the first entry is kept, as before.
 func selectFixVersion(installed string, fixes []string, constraints []string) string {
 	switch len(fixes) {
 	case 0:
@@ -27,7 +29,8 @@ func selectFixVersion(installed string, fixes []string, constraints []string) st
 	case 1:
 		return fixes[0]
 	}
-	if installed == "" {
+	format := constraintsFormat(constraints)
+	if installed == "" || !comparedFormat(format) {
 		return fixes[0]
 	}
 	for _, c := range constraints {
@@ -35,7 +38,7 @@ func selectFixVersion(installed string, fixes []string, constraints []string) st
 			return v
 		}
 	}
-	if v, ok := fixSameBranch(installed, fixes, constraintsFormat(constraints)); ok {
+	if v, ok := fixSameBranch(installed, fixes, format); ok {
 		return v
 	}
 	return fixes[0]
@@ -50,6 +53,18 @@ func constraintFormat(constraint string) string {
 		return strings.ToLower(strings.TrimSpace(m[1]))
 	}
 	return ""
+}
+
+// comparedFormat reports the version formats this file orders the way
+// Grype does: Java, SemVer, Go, Debian and Python. "" (no format named)
+// uses the generic order. Others, such as apk and rpm, have rules
+// (_alpha, ~, ^, missing epochs) that are not implemented here.
+func comparedFormat(format string) bool {
+	switch format {
+	case "", "jvm", "semantic", "semver", "golang", "go", "deb", "dpkg", "python", "pep440":
+		return true
+	}
+	return false
 }
 
 // constraintsFormat returns the first format named by any constraint.
@@ -67,6 +82,9 @@ func constraintsFormat(constraints []string) string {
 // version closing the segment that contains installed.
 func fixFromConstraint(installed string, fixes []string, constraint string) (string, bool) {
 	format := constraintFormat(constraint)
+	if !comparedFormat(format) {
+		return "", false
+	}
 	constraint = strings.TrimSpace(formatSuffix.ReplaceAllString(constraint, ""))
 	if constraint == "" {
 		return "", false
@@ -197,17 +215,22 @@ func splitEpoch(v string) (int, string) {
 	return 0, v
 }
 
-// trimPrefix lower-cases v and removes a leading "v" or Go's "go"
+// trimPrefix removes a leading "v" or Go's "go"
 // ("go1.21.5") in front of a digit.
 func trimPrefix(v string) string {
-	v = strings.ToLower(strings.TrimSpace(v))
+	v = strings.TrimSpace(v)
+	lower := strings.ToLower(v)
 	for _, p := range []string{"go", "v"} {
-		if rest, ok := strings.CutPrefix(v, p); ok && rest != "" && unicode.IsDigit(rune(rest[0])) {
-			return rest
+		if rest, ok := strings.CutPrefix(lower, p); ok && rest != "" && unicode.IsDigit(rune(rest[0])) {
+			return v[len(p):]
 		}
 	}
 	return v
 }
+
+// goPrerelease matches Go toolchain versions with a glued pre-release tag
+// ("1.20rc1", "1.21beta2").
+var goPrerelease = regexp.MustCompile(`^(\d+(?:\.\d+)*)(alpha|beta|rc)(\d*)$`)
 
 // keepsPlus reports formats in which "+" is part of the ordered version
 // (Debian "1.0-1+deb12u1", RPM). Elsewhere "+" starts build metadata
@@ -235,6 +258,15 @@ func hasPrerelease(format string) bool {
 // the format allows, build metadata after "+" dropped.
 func normalize(format, v string) string {
 	v = trimPrefix(v)
+	switch format {
+	case "semantic", "semver":
+		// SemVer pre-release identifiers are case-sensitive.
+	default:
+		v = strings.ToLower(v)
+	}
+	if format == "golang" || format == "go" {
+		v = goPrerelease.ReplaceAllString(v, "$1-$2$3")
+	}
 	if !keepsPlus(format) {
 		if i := strings.IndexByte(v, '+'); i >= 0 {
 			v = v[:i]
