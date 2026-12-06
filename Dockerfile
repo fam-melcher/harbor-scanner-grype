@@ -1,12 +1,12 @@
 # syntax=docker/dockerfile:1
 
+ARG GRYPE_VERSION=v0.122.1
+
 # Stage 1: build the adapter. Standard-library-only, so there is no
 # go.sum to vendor; CGO_ENABLED=0 produces a static binary.
-FROM golang:1.24 AS builder
-# TARGETOS/TARGETARCH are supplied by BuildKit; default to the classic
-# builder's linux/amd64 when they are not.
+FROM --platform=$BUILDPLATFORM golang:1.26 AS builder
 ARG TARGETOS=linux
-ARG TARGETARCH=amd64
+ARG TARGETARCH
 WORKDIR /src
 COPY go.mod ./
 COPY cmd/ cmd/
@@ -15,12 +15,14 @@ COPY pkg/ pkg/
 RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
     go build -trimpath -ldflags="-s -w" -o /out/adapter ./cmd/adapter
 
-# Stage 2: minimal runtime. The grype binary ships verbatim from the
-# official Anchore image so Grype upgrades are image rebuilds only.
-FROM gcr.io/distroless/static
-# the official image keeps the binary at /grype (ENTRYPOINT ["/grype"])
-COPY --from=anchore/grype:v0.112.0 /grype /usr/bin/grype
+# Stage 2: the grype binary, taken verbatim from the official image
+# (it lives at /grype), so Grype upgrades are a version bump only.
+FROM anchore/grype:${GRYPE_VERSION} AS grype
+
+# Stage 3: minimal runtime.
+FROM gcr.io/distroless/static:nonroot
+COPY --from=grype /grype /usr/bin/grype
 COPY --from=builder /out/adapter /adapter
 ENV SCANNER_GRYPE_PATH=/usr/bin/grype
-USER 65532
+USER 65532:65532
 ENTRYPOINT ["/adapter"]
