@@ -50,6 +50,11 @@ func TestSelectFixVersion(t *testing.T) {
 		{"apk format keeps the first entry", "3.5.10-r1", []string{"3.5.10-r0", "3.5.10-r2"}, []string{"< 3.5.10-r2 (apk)"}, "3.5.10-r0"},
 		{"rpm format keeps the first entry", "3:4.19.0-1.el7_5", []string{"4.18.0-1.el7", "4.21.0-1.el7"}, []string{"< 4.21.0-1.el7 (rpm)"}, "4.18.0-1.el7"},
 		{"semver pre-release is case-sensitive", "1.0.0-BETA", []string{"1.0.0-alpha", "1.0.1"}, []string{"< 1.0.0-alpha (semantic)"}, "1.0.0-alpha"},
+		{"go glued short pre-release", "9.6.0", []string{"9.6.0b2", "9.6.1"}, []string{"< 9.6.0b2||>= 9.6.0, < 9.6.1 (golang)"}, "9.6.1"},
+		{"go pre-release is case-sensitive", "v1.0.0-BETA", []string{"1.0.0-alpha", "1.0.1"}, []string{"< 1.0.0-alpha (golang)"}, "1.0.0-alpha"},
+		{"java legacy and modern scheme", "1.8.0_512", []string{"7.0.401", "8.0.513"}, []string{"< 7.0.401||>= 8, < 8.0.513 (jvm)"}, "8.0.513"},
+		{"python public installed, local fix", "2.0.0", []string{"1.5.0", "2.0.0+cgr.2"}, []string{"< 1.5.0||< 2.0.0+cgr.2 (python)"}, "2.0.0+cgr.2"},
+		{"python public bound ignores local", "2.0.0+cgr.1", []string{"1.5.0", "2.0.1"}, []string{"< 1.5.0||>= 2.0.0, < 2.0.1 (python)"}, "2.0.1"},
 		{"go glued pre-release", "go1.20rc1", []string{"1.19.5", "1.20"}, []string{"< 1.19.5||>= 1.20beta1, < 1.20 (golang)"}, "1.20"},
 		{"python local labels", "2.0.0+cgr.1", []string{"2.0.0+cgr.1", "2.0.0+cgr.2"}, []string{"< 2.0.0+cgr.2 (python)"}, "2.0.0+cgr.2"},
 		{"python pre-release", "2.0.0rc1", []string{"1.5.0", "2.0.0"}, []string{"< 1.5.0||>= 2.0.0rc0, < 2.0.0 (python)"}, "2.0.0"},
@@ -106,7 +111,7 @@ func TestCompareVersions(t *testing.T) {
 		{"python", "1.0.post2", "1.0.post10", -1},
 		{"python", "2.0.0+cgr.1", "2.0.0+cgr.2", -1},
 		{"python", "2.0.0+cgr.10", "2.0.0+cgr.9", 1},
-		{"python", "2.0.0+cgr.1", "2.0.0", 0},
+		{"python", "2.0.0+cgr.1", "2.0.0", 1},
 		{"python", "2.0.0+1", "2.0.0+abc", 1},
 		{"semantic", "1.0.0-alpha", "1.0.0-alpha.1", -1},
 		{"semantic", "1.0.0-alpha.1", "1.0.0-alpha.beta", -1},
@@ -115,6 +120,9 @@ func TestCompareVersions(t *testing.T) {
 		{"semantic", "1.0.0-BETA", "1.0.0-alpha", -1},
 		{"golang", "go1.20rc1", "1.20", -1},
 		{"golang", "1.20beta1", "1.20rc1", -1},
+		{"golang", "9.6.0b2", "9.6.0", -1},
+		{"jvm", "1.8.0_512", "8.0.513", -1},
+		{"jvm", "1.8.0_513", "8.0.513", 0},
 	}
 	for _, tc := range tests {
 		got := compareVersions(tc.format, tc.a, tc.b)

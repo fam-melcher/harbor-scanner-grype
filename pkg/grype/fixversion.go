@@ -101,10 +101,22 @@ func fixFromConstraint(installed string, fixes []string, constraint string) (str
 			if b.op != "<" {
 				continue
 			}
+			// Equal fixes can be spelled differently (Java "1.8.0_513" and
+			// "8.0.513"); prefer the spelling of the installed version.
+			var match string
 			for _, f := range fixes {
-				if compareVersions(format, f, b.version) == 0 && compareVersions(format, f, installed) > 0 {
-					return f, true
+				if compareVersions(format, f, b.version) != 0 || compareVersions(format, f, installed) <= 0 {
+					continue
 				}
+				if match == "" || firstNumber("", f) == firstNumber("", installed) {
+					match = f
+				}
+				if firstNumber("", f) == firstNumber("", installed) {
+					break
+				}
+			}
+			if match != "" {
+				return match, true
 			}
 		}
 	}
@@ -143,7 +155,12 @@ func parseSegment(seg string) ([]bound, bool) {
 
 func satisfies(format, v string, bounds []bound) bool {
 	for _, b := range bounds {
-		c := compareVersions(format, v, b.version)
+		w := v
+		if (format == "python" || format == "pep440") && !strings.Contains(b.version, "+") {
+			// Like Grype: a public bound ignores the installed local label.
+			w = pep440Public(v)
+		}
+		c := compareVersions(format, w, b.version)
 		var ok bool
 		switch b.op {
 		case ">=":
@@ -169,13 +186,13 @@ func satisfies(format, v string, bounds []bound) bool {
 // fixSameBranch returns the smallest fix greater than installed that shares
 // its first numeric component.
 func fixSameBranch(installed string, fixes []string, format string) (string, bool) {
-	major := firstNumber(installed)
+	major := firstNumber(format, installed)
 	if major == "" {
 		return "", false
 	}
 	best, found := "", false
 	for _, f := range fixes {
-		if firstNumber(f) != major || compareVersions(format, f, installed) <= 0 {
+		if firstNumber(format, f) != major || compareVersions(format, f, installed) <= 0 {
 			continue
 		}
 		if !found || compareVersions(format, f, best) < 0 {
@@ -185,9 +202,9 @@ func fixSameBranch(installed string, fixes []string, format string) (string, boo
 	return best, found
 }
 
-func firstNumber(v string) string {
+func firstNumber(format, v string) string {
 	_, rest := splitEpoch(v)
-	for _, t := range tokenize(trimPrefix(rest)) {
+	for _, t := range tokenize(normalize(format, rest)) {
 		if t.num {
 			return strconv.Itoa(t.n)
 		}
@@ -230,7 +247,11 @@ func trimPrefix(v string) string {
 
 // goPrerelease matches Go toolchain versions with a glued pre-release tag
 // ("1.20rc1", "1.21beta2").
-var goPrerelease = regexp.MustCompile(`^(\d+(?:\.\d+)*)(alpha|beta|rc)(\d*)$`)
+var goPrerelease = regexp.MustCompile(`^(\d+(?:\.\d+)*)([A-Za-z][A-Za-z0-9.]*)$`)
+
+// legacyJava matches Java's old scheme ("1.8.0_512", "1.8.0"), which
+// Grype rewrites to the modern one ("8.0.512").
+var legacyJava = regexp.MustCompile(`^1\.(\d+)\.(\d+)(?:_(\d+))?(.*)$`)
 
 // keepsPlus reports formats in which "+" is part of the ordered version
 // (Debian "1.0-1+deb12u1", RPM). Elsewhere "+" starts build metadata
@@ -258,14 +279,21 @@ func hasPrerelease(format string) bool {
 // the format allows, build metadata after "+" dropped.
 func normalize(format, v string) string {
 	v = trimPrefix(v)
-	switch format {
-	case "semantic", "semver":
-		// SemVer pre-release identifiers are case-sensitive.
-	default:
+	if !hasPrerelease(format) {
+		// SemVer-like pre-release identifiers are case-sensitive.
 		v = strings.ToLower(v)
 	}
-	if format == "golang" || format == "go" {
-		v = goPrerelease.ReplaceAllString(v, "$1-$2$3")
+	switch format {
+	case "golang", "go":
+		v = goPrerelease.ReplaceAllString(v, "$1-$2")
+	case "jvm":
+		if m := legacyJava.FindStringSubmatch(v); m != nil {
+			upd := m[3]
+			if upd == "" {
+				upd = "0"
+			}
+			v = m[1] + "." + m[2] + "." + upd + m[4]
+		}
 	}
 	if !keepsPlus(format) {
 		if i := strings.IndexByte(v, '+'); i >= 0 {

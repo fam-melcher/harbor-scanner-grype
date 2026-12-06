@@ -170,12 +170,16 @@ func comparePEP440(a, b string) (int, bool) {
 			return c, true
 		}
 	}
-	// Local labels ("+cgr.1") count only when both sides carry one, so a
-	// public bound such as "< 2.0.0" still matches "2.0.0+local".
-	if len(pa.local) > 0 && len(pb.local) > 0 {
-		return compareLocal(pa.local, pb.local), true
+	// A local label ("+cgr.1") sorts after its public version.
+	return compareLocal(pa.local, pb.local), true
+}
+
+// pep440Public removes a local label ("2.0.0+cgr.1" -> "2.0.0").
+func pep440Public(v string) string {
+	if i := strings.IndexByte(v, '+'); i >= 0 {
+		return v[:i]
 	}
-	return 0, true
+	return v
 }
 
 // compareLocal orders PEP 440 local labels segment by segment: numeric
