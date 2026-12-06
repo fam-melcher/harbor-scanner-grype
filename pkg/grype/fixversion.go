@@ -265,9 +265,67 @@ func trimPrefix(v string) string {
 // ("1.20rc1", "1.21beta2").
 var goPrerelease = regexp.MustCompile(`^(\d+(?:\.\d+)*)([A-Za-z]+)\.?(\d*)$`)
 
-// legacyJava matches Java's old scheme ("1.8.0_512", "1.8.0"), which
-// Grype rewrites to the modern one ("8.0.512").
-var legacyJava = regexp.MustCompile(`^1\.(\d+)\.(\d+)(?:_(\d+))?(.*)$`)
+// JVM spellings, as Grype v0.122.1 normalizes them (grype/version/jvm_version.go):
+// pre-JEP 223 "1.8.0_302-b08" -> "8.0.302+8", and "8.0-update302-b08" -> "8.0.302+8".
+var (
+	preJep223Java = regexp.MustCompile(`^1\.(\d+)(?:\.(\d+))?(?:[_u-](?:update)?_?(\d+))?(?:-([^b][^-]+))?(?:-b(\d+))?`)
+	modernJava    = regexp.MustCompile(`^(\d+)(?:\.(\d+)(?:\.(\d+)((?:\.\d+)*))?)?(?:[_u-](?:update)?_?(\d+))?(?:-([^b][^-]+))?(?:-b(\d+))?`)
+)
+
+// normalizeJVM rewrites a JVM version the way Grype does, so update and
+// build suffixes are not mistaken for pre-releases.
+func normalizeJVM(v string) string {
+	trim := func(s string) string {
+		if s == "0" {
+			return s
+		}
+		return strings.TrimLeft(s, "0")
+	}
+	var major, minor, patch, pre, build string
+	var extra []string
+	if strings.HasPrefix(v, "1.") {
+		m := preJep223Java.FindStringSubmatch(v)
+		if m == nil {
+			return v
+		}
+		major, minor, patch, pre, build = trim(m[1]), trim(m[2]), trim(m[3]), trim(m[4]), trim(m[5])
+		if patch == "" {
+			patch = "0"
+		}
+	} else {
+		m := modernJava.FindStringSubmatch(v)
+		if m == nil {
+			return v
+		}
+		major, minor, patch, pre, build = trim(m[1]), trim(m[2]), trim(m[3]), trim(m[6]), trim(m[7])
+		if (patch == "" || patch == "0") && m[5] != "" {
+			patch = trim(m[5])
+		}
+		for _, e := range strings.Split(strings.TrimPrefix(m[4], "."), ".") {
+			if e != "" {
+				if e = trim(e); e == "" {
+					e = "0"
+				}
+				extra = append(extra, e)
+			}
+		}
+	}
+	if minor == "" {
+		minor = "0"
+	}
+	segs := []string{major, minor}
+	if patch != "" {
+		segs = append(append(segs, patch), extra...)
+	}
+	out := strings.Join(segs, ".")
+	if pre != "" {
+		out += "-" + pre
+	}
+	if build != "" {
+		out += "+" + build
+	}
+	return out
+}
 
 // keepsPlus reports formats in which "+" is part of the ordered version
 // (Debian "1.0-1+deb12u1", RPM). Elsewhere "+" starts build metadata
@@ -310,13 +368,7 @@ func normalize(format, v string) string {
 			}
 		}
 	case "jvm":
-		if m := legacyJava.FindStringSubmatch(v); m != nil {
-			upd := m[3]
-			if upd == "" {
-				upd = "0"
-			}
-			v = m[1] + "." + m[2] + "." + upd + m[4]
-		}
+		v = normalizeJVM(v)
 	}
 	if !keepsPlus(format) {
 		if i := strings.IndexByte(v, '+'); i >= 0 {

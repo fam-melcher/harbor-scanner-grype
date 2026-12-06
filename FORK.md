@@ -97,6 +97,8 @@ fails; a canceled wait never takes a slot. The scan and every SBOM of a job shar
 (`SCANNER_SCAN_TIMEOUT`). With `SCANNER_GRYPE_DB_AUTO_UPDATE` on, scans run one at a time. Without
 a DB at startup the adapter downloads it before serving and exits if that fails. A pending SBOM
 report's `Location` keeps `sbom_media_type`.
+JVM versions follow Grype's normalizer (`8.0-update302-b08` is `8.0.302+8`, not a pre-release).
+SPDX and CycloneDX for one job come from a single Syft catalog; a `null` SBOM fails the job.
 
 Known limit: CVSS v4-only findings (e.g. CVE-2026-4738) show no score. Harbor 2.15.4's report model
 (`preferred_cvss`) and portal only know CVSS v3 and v2, and v4 is deliberately not put into v3 fields.

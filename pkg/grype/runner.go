@@ -43,9 +43,10 @@ func (OSExecer) Run(ctx context.Context, name string, args []string, env []strin
 // Runner scans an artifact and returns Grype's Document.
 type Runner interface {
 	Scan(ctx context.Context, req harbor.ScanRequest) (*Document, error)
-	// SBOM catalogs the artifact with Syft and returns the SBOM JSON in the
-	// given media type (harbor.MediaTypeSPDX or harbor.MediaTypeCycloneDX).
-	SBOM(ctx context.Context, req harbor.ScanRequest, mediaType string) ([]byte, error)
+	// SBOM catalogs the artifact once with Syft and returns the SBOM JSON
+	// for each requested media type (harbor.MediaTypeSPDX,
+	// harbor.MediaTypeCycloneDX), keyed by media type.
+	SBOM(ctx context.Context, req harbor.ScanRequest, mediaTypes []string) (map[string][]byte, error)
 	// Version returns the Grype version and vulnerability DB build time
 	// (both may be empty if unknown). Used for /metadata.
 	Version(ctx context.Context) (version string, dbBuilt time.Time, err error)
@@ -57,7 +58,7 @@ type CLIOptions struct {
 	Timeout         time.Duration // per scan, default 5m
 	InsecureSkipTLS bool          // GRYPE_REGISTRY_INSECURE_SKIP_TLS_VERIFY
 	UseHTTP         bool          // GRYPE_REGISTRY_INSECURE_USE_HTTP
-	DBAutoUpdate    bool          // GRYPE_DB_AUTO_UPDATE (default false: DB is refreshed by the container/cron, not per scan)
+	DBAutoUpdate    bool          // GRYPE_DB_AUTO_UPDATE (default false: the adapter refreshes the DB on an interval, not per scan)
 
 	// SyftIncludeOwned catalogs the image with Syft first, keeping binaries
 	// whose files are owned by an OS package, and scans the resulting SBOM.
@@ -207,14 +208,25 @@ var syftFormats = map[string]string{
 // BuildSyftSBOMCommand is the syft call that writes the SBOM for a media
 // type (SPDX or CycloneDX JSON) to outPath. Owned binaries are kept only
 // with SyftIncludeOwned, consistent with the vulnerability path.
-func (r *CLIRunner) BuildSyftSBOMCommand(req harbor.ScanRequest, mediaType, outPath string) (Command, error) {
-	format, ok := syftFormats[mediaType]
-	if !ok {
-		return Command{}, fmt.Errorf("unsupported SBOM media type %q", mediaType)
+func (r *CLIRunner) BuildSyftSBOMCommand(req harbor.ScanRequest, outputs []SBOMOutput) (Command, error) {
+	if len(outputs) == 0 {
+		return Command{}, errors.New("no SBOM output requested")
 	}
-	cmd, err := r.syftCommand(req, format, outPath)
+	format, ok := syftFormats[outputs[0].MediaType]
+	if !ok {
+		return Command{}, fmt.Errorf("unsupported SBOM media type %q", outputs[0].MediaType)
+	}
+	cmd, err := r.syftCommand(req, format, outputs[0].Path)
 	if err != nil {
 		return Command{}, err
+	}
+	// One catalog, every format: syft writes one file per -o.
+	for _, o := range outputs[1:] {
+		f, ok := syftFormats[o.MediaType]
+		if !ok {
+			return Command{}, fmt.Errorf("unsupported SBOM media type %q", o.MediaType)
+		}
+		cmd.Args = append(cmd.Args, "-o", f+"="+o.Path)
 	}
 	if r.Opts.SyftIncludeOwned {
 		cmd.Env = append(cmd.Env, EnvSyftExcludeOverlap+"=false")
@@ -240,15 +252,18 @@ func (r *CLIRunner) syftCommand(req harbor.ScanRequest, format, outPath string) 
 
 // SBOM runs syft for one SBOM media type under the runner timeout. The
 // output goes through a 0600 temp file that is always removed.
-func (r *CLIRunner) SBOM(ctx context.Context, req harbor.ScanRequest, mediaType string) ([]byte, error) {
-	f, err := os.CreateTemp("", "harbor-sbom-*.json") // 0600
-	if err != nil {
-		return nil, fmt.Errorf("sbom: temp file: %w", err)
+func (r *CLIRunner) SBOM(ctx context.Context, req harbor.ScanRequest, mediaTypes []string) (map[string][]byte, error) {
+	outputs := make([]SBOMOutput, 0, len(mediaTypes))
+	for _, mt := range mediaTypes {
+		f, err := os.CreateTemp("", "harbor-sbom-*.json") // 0600
+		if err != nil {
+			return nil, fmt.Errorf("sbom: temp file: %w", err)
+		}
+		_ = f.Close()
+		defer os.Remove(f.Name())
+		outputs = append(outputs, SBOMOutput{MediaType: mt, Path: f.Name()})
 	}
-	outPath := f.Name()
-	_ = f.Close()
-	defer os.Remove(outPath)
-	cmd, err := r.BuildSyftSBOMCommand(req, mediaType, outPath)
+	cmd, err := r.BuildSyftSBOMCommand(req, outputs)
 	if err != nil {
 		return nil, err
 	}
@@ -261,16 +276,30 @@ func (r *CLIRunner) SBOM(ctx context.Context, req harbor.ScanRequest, mediaType 
 	if _, err := r.Exec.Run(runCtx, r.Opts.SyftPath, cmd.Args, cmd.Env); err != nil {
 		return nil, fmt.Errorf("syft sbom: %w", err)
 	}
-	data, err := os.ReadFile(outPath)
-	if err != nil {
-		return nil, fmt.Errorf("syft sbom: read output: %w", err)
+	out := make(map[string][]byte, len(outputs))
+	for _, o := range outputs {
+		data, err := os.ReadFile(o.Path)
+		if err != nil {
+			return nil, fmt.Errorf("syft sbom: read output: %w", err)
+		}
+		// Harbor stores the "sbom" field as a JSON object; Unmarshal
+		// accepts "null" into a map without error, so check for nil too.
+		var obj map[string]json.RawMessage
+		if err := json.Unmarshal(data, &obj); err != nil {
+			return nil, fmt.Errorf("syft sbom: %s output is not a JSON object: %w", o.MediaType, err)
+		}
+		if obj == nil {
+			return nil, fmt.Errorf("syft sbom: %s output is not a JSON object", o.MediaType)
+		}
+		out[o.MediaType] = data
 	}
-	// Harbor stores the "sbom" field as a JSON object.
-	var obj map[string]json.RawMessage
-	if err := json.Unmarshal(data, &obj); err != nil {
-		return nil, fmt.Errorf("syft sbom: output is not a JSON object: %w", err)
-	}
-	return data, nil
+	return out, nil
+}
+
+// SBOMOutput is one SBOM format Syft writes and the file it goes to.
+type SBOMOutput struct {
+	MediaType string
+	Path      string
 }
 
 // regEnvNames names the registry env variables of one tool.
@@ -361,15 +390,6 @@ func (r *CLIRunner) Scan(ctx context.Context, req harbor.ScanRequest) (*Document
 	return &doc, nil
 }
 
-// UpdateDB runs `grype db update`, with the same binary and process
-// environment as scans (so GRYPE_DB_CACHE_DIR applies).
-func (r *CLIRunner) UpdateDB(ctx context.Context) error {
-	if _, err := r.Exec.Run(ctx, r.Opts.Path, []string{"db", "update"}, []string{EnvCheckAppUpdate + "=false"}); err != nil {
-		return fmt.Errorf("grype db update: %w", err)
-	}
-	return nil
-}
-
 // dbStatusOutput is the subset of `grype db status -o json` we consume.
 type dbStatusOutput struct {
 	Built string `json:"built"`
@@ -394,6 +414,15 @@ func (r *CLIRunner) DBBuilt(ctx context.Context) (time.Time, error) {
 		return time.Time{}, errors.New("grype db status: no valid database installed")
 	}
 	return built, nil
+}
+
+// UpdateDB runs `grype db update`, with the same binary and process
+// environment as scans (so GRYPE_DB_CACHE_DIR applies).
+func (r *CLIRunner) UpdateDB(ctx context.Context) error {
+	if _, err := r.Exec.Run(ctx, r.Opts.Path, []string{"db", "update"}, []string{EnvCheckAppUpdate + "=false"}); err != nil {
+		return fmt.Errorf("grype db update: %w", err)
+	}
+	return nil
 }
 
 // versionOutput is the subset of `grype version -o json` we consume.
