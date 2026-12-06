@@ -95,7 +95,7 @@ var pep440Re = regexp.MustCompile(`^v?(?:(\d+)!)?(\d+(?:\.\d+)*)` +
 	`(?:[-_.]?(a|alpha|b|beta|c|rc|pre|preview)[-_.]?(\d+)?)?` +
 	`(?:-(\d+)|[-_.]?(post|rev|r)[-_.]?(\d+)?)?` +
 	`(?:[-_.]?(dev)[-_.]?(\d+)?)?` +
-	`(?:\+[a-z0-9]+(?:[-_.][a-z0-9]+)*)?$`)
+	`(?:\+([a-z0-9]+(?:[-_.][a-z0-9]+)*))?$`)
 
 type pep440 struct {
 	epoch   int
@@ -104,6 +104,7 @@ type pep440 struct {
 	preN    int
 	post    int // -1 when absent
 	dev     int // max int when absent
+	local   []string
 }
 
 func parsePEP440(v string) (pep440, bool) {
@@ -128,6 +129,9 @@ func parsePEP440(v string) (pep440, bool) {
 	hasPost := m[5] != "" || m[6] != ""
 	if hasPost {
 		p.post = atoi(m[5] + m[7])
+	}
+	if m[10] != "" {
+		p.local = strings.FieldsFunc(m[10], func(r rune) bool { return r == '.' || r == '-' || r == '_' })
 	}
 	if m[8] != "" {
 		p.dev = atoi(m[9])
@@ -166,7 +170,37 @@ func comparePEP440(a, b string) (int, bool) {
 			return c, true
 		}
 	}
+	// Local labels ("+cgr.1") count only when both sides carry one, so a
+	// public bound such as "< 2.0.0" still matches "2.0.0+local".
+	if len(pa.local) > 0 && len(pb.local) > 0 {
+		return compareLocal(pa.local, pb.local), true
+	}
 	return 0, true
+}
+
+// compareLocal orders PEP 440 local labels segment by segment: numeric
+// segments numerically and above alphanumeric ones, which compare
+// lexically; with an equal prefix the longer label is greater.
+func compareLocal(a, b []string) int {
+	for i := 0; i < len(a) && i < len(b); i++ {
+		na, errA := strconv.Atoi(a[i])
+		nb, errB := strconv.Atoi(b[i])
+		switch {
+		case errA == nil && errB == nil:
+			if c := cmpInt(na, nb); c != 0 {
+				return c
+			}
+		case errA == nil:
+			return 1
+		case errB == nil:
+			return -1
+		default:
+			if c := strings.Compare(a[i], b[i]); c != 0 {
+				return c
+			}
+		}
+	}
+	return cmpInt(len(a), len(b))
 }
 
 // compareSemverPre orders SemVer pre-release strings ("alpha.1", "rc.2"):
