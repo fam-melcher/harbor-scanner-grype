@@ -200,6 +200,32 @@ func (r *CLIRunner) Scan(ctx context.Context, req harbor.ScanRequest) (*Document
 	return &doc, nil
 }
 
+// dbStatusOutput is the subset of `grype db status -o json` we consume.
+type dbStatusOutput struct {
+	Built string `json:"built"`
+	Valid bool   `json:"valid"`
+}
+
+// DBBuilt runs `grype db status -o json` and returns the build time of the
+// installed vulnerability DB. Recent Grype releases no longer report the DB
+// in `grype version -o json`, so this is the authoritative source. It fails
+// if no valid DB is installed.
+func (r *CLIRunner) DBBuilt(ctx context.Context) (time.Time, error) {
+	out, err := r.Exec.Run(ctx, r.Opts.Path, []string{"db", "status", "-o", "json"}, []string{EnvCheckAppUpdate + "=false"})
+	if err != nil {
+		return time.Time{}, fmt.Errorf("grype db status: %w", err)
+	}
+	var st dbStatusOutput
+	if err := json.Unmarshal(out, &st); err != nil {
+		return time.Time{}, fmt.Errorf("grype db status: decode output: %w", err)
+	}
+	built, err := time.Parse(time.RFC3339, st.Built)
+	if err != nil || !st.Valid {
+		return time.Time{}, errors.New("grype db status: no valid database installed")
+	}
+	return built, nil
+}
+
 // versionOutput is the subset of `grype version -o json` we consume.
 type versionOutput struct {
 	Version string `json:"version"`

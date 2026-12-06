@@ -239,3 +239,29 @@ func TestOSExecerRealProcess(t *testing.T) {
 		t.Fatal("cancelled context must abort the process")
 	}
 }
+
+func TestDBBuilt(t *testing.T) {
+	f := &fakeExec{stdout: []byte(`{"built":"2026-12-04T06:21:49Z","valid":true}`)}
+	r := NewCLIRunner(CLIOptions{})
+	r.Exec = f
+	got, err := r.DBBuilt(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.Equal(time.Date(2026, 12, 4, 6, 21, 49, 0, time.UTC)) {
+		t.Fatalf("built = %v", got)
+	}
+	if strings.Join(f.gotArgs, " ") != "db status -o json" {
+		t.Fatalf("args = %v", f.gotArgs)
+	}
+
+	f.stdout = []byte(`{"built":"","valid":false}`)
+	if _, err := r.DBBuilt(context.Background()); err == nil {
+		t.Fatal("missing DB must be an error")
+	}
+
+	f.stdout = []byte(`{"built":"2026-12-04T06:21:49Z","valid":false}`)
+	if _, err := r.DBBuilt(context.Background()); err == nil {
+		t.Fatal("installed but invalid DB must be an error")
+	}
+}
