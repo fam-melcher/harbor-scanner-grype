@@ -273,8 +273,11 @@ func TestJobStepsShareOneDeadline(t *testing.T) {
 	}
 	fr.mu.Lock()
 	defer fr.mu.Unlock()
-	if len(fr.ends) != 3 || fr.ends[0].IsZero() {
-		t.Fatalf("deadlines = %v, want 3 set", fr.ends)
+	if len(fr.ends) != 2 || fr.ends[0].IsZero() {
+		t.Fatalf("deadlines = %v, want scan and one SBOM run", fr.ends)
+	}
+	if fr.sbomRuns != 1 || len(fr.sbomReq) != 2 {
+		t.Fatalf("both formats must come from one catalog: runs=%d types=%v", fr.sbomRuns, fr.sbomReq)
 	}
 	for _, d := range fr.ends[1:] {
 		if !d.Equal(fr.ends[0]) {

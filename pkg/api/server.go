@@ -212,23 +212,25 @@ func (s *Server) runScan(j *job.Job) {
 			"matches", len(doc.Matches), "duration", time.Since(start).String())
 	}
 	var sboms map[string]*harbor.SBOMReport
-	for _, mt := range sbomTypes {
-		data, err := s.runner.SBOM(ctx, j.Request, mt)
+	if len(sbomTypes) > 0 {
+		// One Syft catalog produces every requested format.
+		docs, err := s.runner.SBOM(ctx, j.Request, sbomTypes)
 		if err != nil {
 			fail("sbom", err)
 			return
 		}
-		if sboms == nil {
-			sboms = map[string]*harbor.SBOMReport{}
+		sboms = map[string]*harbor.SBOMReport{}
+		for _, mt := range sbomTypes {
+			data := docs[mt]
+			sboms[mt] = &harbor.SBOMReport{
+				GeneratedAt: time.Now(),
+				Artifact:    j.Request.Artifact,
+				Scanner:     s.opts.Scanner,
+				MediaType:   mt,
+				SBOM:        data,
+			}
+			log.Info("sbom finished", "media_type", mt, "bytes", len(data), "duration", time.Since(start).String())
 		}
-		sboms[mt] = &harbor.SBOMReport{
-			GeneratedAt: time.Now(),
-			Artifact:    j.Request.Artifact,
-			Scanner:     s.opts.Scanner,
-			MediaType:   mt,
-			SBOM:        data,
-		}
-		log.Info("sbom finished", "media_type", mt, "bytes", len(data), "duration", time.Since(start).String())
 	}
 	_ = s.store.SetResult(j.ID, report, sboms)
 }

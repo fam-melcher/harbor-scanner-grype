@@ -19,15 +19,16 @@ import (
 )
 
 type fakeRunner struct {
-	doc     *grype.Document
-	err     error
-	release chan struct{} // if non-nil, Scan blocks until closed
-	version string
-	sbom    []byte
-	sbomErr error
-	sbomReq []string    // media types requested
-	ends    []time.Time // context deadline of every Scan and SBOM call
-	mu      sync.Mutex
+	doc      *grype.Document
+	err      error
+	release  chan struct{} // if non-nil, Scan blocks until closed
+	version  string
+	sbom     []byte
+	sbomErr  error
+	sbomReq  []string    // media types requested
+	sbomRuns int         // SBOM calls (one Syft catalog each)
+	ends     []time.Time // context deadline of every Scan and SBOM call
+	mu       sync.Mutex
 }
 
 func (f *fakeRunner) noteDeadline(ctx context.Context) {
@@ -37,12 +38,20 @@ func (f *fakeRunner) noteDeadline(ctx context.Context) {
 	f.mu.Unlock()
 }
 
-func (f *fakeRunner) SBOM(ctx context.Context, req harbor.ScanRequest, mediaType string) ([]byte, error) {
+func (f *fakeRunner) SBOM(ctx context.Context, req harbor.ScanRequest, mediaTypes []string) (map[string][]byte, error) {
 	f.noteDeadline(ctx)
 	f.mu.Lock()
-	f.sbomReq = append(f.sbomReq, mediaType)
+	f.sbomReq = append(f.sbomReq, mediaTypes...)
+	f.sbomRuns++
 	f.mu.Unlock()
-	return f.sbom, f.sbomErr
+	if f.sbomErr != nil {
+		return nil, f.sbomErr
+	}
+	out := map[string][]byte{}
+	for _, mt := range mediaTypes {
+		out[mt] = f.sbom
+	}
+	return out, nil
 }
 
 func (f *fakeRunner) Scan(ctx context.Context, req harbor.ScanRequest) (*grype.Document, error) {
