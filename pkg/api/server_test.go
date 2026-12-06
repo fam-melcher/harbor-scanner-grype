@@ -375,3 +375,24 @@ func TestMetadataTracksLiveDBTimestamp(t *testing.T) {
 		t.Fatalf("after update = %q", got)
 	}
 }
+
+func TestQueuedScanFailsAfterQueueTimeout(t *testing.T) {
+	cr := &countingRunner{fakeRunner: fakeRunner{doc: &grype.Document{}, release: make(chan struct{})}}
+	store := job.NewMemoryStore()
+	s := New(Options{Scanner: harbor.Scanner{Name: "Grype"}, Gate: grype.NewGate(1), QueueTimeout: 50 * time.Millisecond}, store, cr)
+	defer close(cr.release)
+
+	postScan(t, s)
+	deadline := time.Now().Add(2 * time.Second)
+	for cr.peak() < 1 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	second := postScan(t, s)
+	for time.Now().Before(deadline) {
+		if j, err := store.Get(second); err == nil && j.Status == job.StatusFailed {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("queued job did not fail after the queue timeout")
+}

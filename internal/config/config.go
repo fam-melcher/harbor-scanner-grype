@@ -23,6 +23,7 @@ const (
 	keyLogLevel         = "SCANNER_LOG_LEVEL"
 	keyDBUpdateInterval = "SCANNER_GRYPE_DB_UPDATE_INTERVAL"
 	keyMaxConcurrent    = "SCANNER_MAX_CONCURRENT"
+	keyQueueTimeout     = "SCANNER_QUEUE_TIMEOUT"
 )
 
 // Config of the adapter process.
@@ -40,6 +41,7 @@ type Config struct {
 
 	DBUpdateInterval time.Duration // SCANNER_GRYPE_DB_UPDATE_INTERVAL, default 6h; 0 disables periodic updates
 	MaxConcurrent    int           // SCANNER_MAX_CONCURRENT, default 2; at least 1
+	QueueTimeout     time.Duration // SCANNER_QUEUE_TIMEOUT, default 30m; how long a job waits for a scan slot, 0 = no limit
 }
 
 // Getenv is the lookup function; tests override it. Empty string means unset.
@@ -60,6 +62,7 @@ func Load(getenv Getenv) (Config, error) {
 
 		DBUpdateInterval: 6 * time.Hour,
 		MaxConcurrent:    2,
+		QueueTimeout:     30 * time.Minute,
 	}
 
 	if v := getenv(keyAddr); v != "" {
@@ -77,6 +80,7 @@ func Load(getenv Getenv) (Config, error) {
 		{keyJobTTL, &c.JobTTL},
 		{keyCleanupInterval, &c.CleanupInterval},
 		{keyDBUpdateInterval, &c.DBUpdateInterval},
+		{keyQueueTimeout, &c.QueueTimeout},
 	}
 	for _, d := range durations {
 		v := getenv(d.key)

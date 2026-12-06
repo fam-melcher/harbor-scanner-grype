@@ -58,7 +58,14 @@ func main() {
 		logger.Warn("grype db build time unavailable")
 	}
 
-	gate := grype.NewGate(cfg.MaxConcurrent)
+	maxConcurrent := cfg.MaxConcurrent
+	if cfg.DBAutoUpdate && maxConcurrent > 1 {
+		// With per-scan updates every scan may replace the shared DB, and
+		// grype deletes the live DB before moving the new one in place.
+		logger.Warn("SCANNER_GRYPE_DB_AUTO_UPDATE is on: running one scan at a time", "max_concurrent", cfg.MaxConcurrent)
+		maxConcurrent = 1
+	}
+	gate := grype.NewGate(maxConcurrent)
 	updater := grype.NewDBUpdater(runner, gate, cfg.DBUpdateInterval, dbBuilt, logger)
 
 	handler := api.New(api.Options{
@@ -66,6 +73,7 @@ func main() {
 		RefreshAfter:  15,
 		DBUpdatedAt:   updater.BuiltAt,
 		Gate:          gate,
+		QueueTimeout:  cfg.QueueTimeout,
 		MapperOptions: grype.MapperOptions{PreferCVE: cfg.PreferCVE},
 		Logger:        logger,
 	}, store, runner)
@@ -77,6 +85,14 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
+	// Without a DB, download it before accepting scans; a scan would fail.
+	if dbBuilt.IsZero() {
+		logger.Info("no grype db present; updating before accepting scans")
+		if err := updater.Update(ctx); err != nil {
+			logger.Error("initial grype db update failed", "error", err.Error())
+			os.Exit(1)
+		}
+	}
 	go updater.Run(ctx)
 
 	server := &http.Server{Addr: cfg.Addr, Handler: handler}

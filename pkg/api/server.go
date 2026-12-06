@@ -31,6 +31,7 @@ type Options struct {
 	RefreshAfter  int              // seconds for the Refresh-After header on 302 (default 15)
 	DBUpdatedAt   func() time.Time // for the metadata property, called per request; nil -> property omitted
 	Gate          *grype.Gate      // bounds concurrent scans and yields to DB updates; nil -> unbounded
+	QueueTimeout  time.Duration    // longest wait for a scan slot before the job fails; 0 -> no limit
 	MapperOptions grype.MapperOptions
 	Logger        *slog.Logger // nil -> slog.Default()
 }
@@ -154,9 +155,14 @@ func (s *Server) runScan(j *job.Job) {
 	}()
 	// Wait for a scan slot while still Pending, so Harbor keeps polling.
 	if s.opts.Gate != nil {
-		release, err := s.opts.Gate.AcquireScan(context.Background())
+		ctx, cancel := context.Background(), context.CancelFunc(func() {})
+		if s.opts.QueueTimeout > 0 {
+			ctx, cancel = context.WithTimeout(ctx, s.opts.QueueTimeout)
+		}
+		release, err := s.opts.Gate.AcquireScan(ctx)
+		cancel()
 		if err != nil {
-			_ = s.store.SetError(j.ID, "wait for scan slot: "+err.Error())
+			_ = s.store.SetError(j.ID, "no scan slot within the queue timeout: "+err.Error())
 			return
 		}
 		defer release()

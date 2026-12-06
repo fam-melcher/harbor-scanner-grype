@@ -97,6 +97,8 @@ Grype DB location env vars.
   value: {{ .Values.config.grypeDBUpdateInterval | quote }}
 - name: SCANNER_MAX_CONCURRENT
   value: {{ .Values.config.maxConcurrent | quote }}
+- name: SCANNER_QUEUE_TIMEOUT
+  value: {{ .Values.config.queueTimeout | quote }}
 {{ include "harbor-scanner-grype.dbEnv" . }}
 {{- end -}}
 
