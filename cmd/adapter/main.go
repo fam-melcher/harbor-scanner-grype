@@ -77,6 +77,7 @@ func main() {
 		DBUpdatedAt:   updater.BuiltAt,
 		Gate:          gate,
 		QueueTimeout:  cfg.QueueTimeout,
+		JobTimeout:    cfg.ScanTimeout,
 		SBOMEnabled:   cfg.SBOMEnabled,
 		MapperOptions: grype.MapperOptions{PreferCVE: cfg.PreferCVE},
 		Logger:        logger,

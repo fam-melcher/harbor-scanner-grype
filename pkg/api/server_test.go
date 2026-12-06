@@ -25,11 +25,20 @@ type fakeRunner struct {
 	version string
 	sbom    []byte
 	sbomErr error
-	sbomReq []string // media types requested
+	sbomReq []string    // media types requested
+	ends    []time.Time // context deadline of every Scan and SBOM call
 	mu      sync.Mutex
 }
 
+func (f *fakeRunner) noteDeadline(ctx context.Context) {
+	d, _ := ctx.Deadline()
+	f.mu.Lock()
+	f.ends = append(f.ends, d)
+	f.mu.Unlock()
+}
+
 func (f *fakeRunner) SBOM(ctx context.Context, req harbor.ScanRequest, mediaType string) ([]byte, error) {
+	f.noteDeadline(ctx)
 	f.mu.Lock()
 	f.sbomReq = append(f.sbomReq, mediaType)
 	f.mu.Unlock()
@@ -37,6 +46,7 @@ func (f *fakeRunner) SBOM(ctx context.Context, req harbor.ScanRequest, mediaType
 }
 
 func (f *fakeRunner) Scan(ctx context.Context, req harbor.ScanRequest) (*grype.Document, error) {
+	f.noteDeadline(ctx)
 	if f.release != nil {
 		select {
 		case <-f.release:
