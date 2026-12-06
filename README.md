@@ -63,7 +63,17 @@ docker run -p 8080:8080 harbor-scanner-grype:dev
 ```
 
 The image ships the `grype` binary verbatim from the official Anchore image, so a Grype upgrade
-is an image rebuild, nothing else.
+is an image rebuild with a different `GRYPE_VERSION`, nothing else:
+
+```sh
+docker build --build-arg GRYPE_VERSION=v0.122.1 -t harbor-scanner-grype:dev .
+```
+
+The builder cross-compiles, so a multi-arch image needs no emulation:
+
+```sh
+docker buildx build --platform linux/amd64,linux/arm64 -t <registry>/harbor-scanner-grype:<tag> --push .
+```
 
 ## Register it in Harbor
 
