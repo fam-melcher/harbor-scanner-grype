@@ -434,3 +434,56 @@ func (f *failSyftExec) Run(ctx context.Context, name string, args []string, env 
 	f.grypeCalls++
 	return []byte("{}"), nil
 }
+
+// deadlineExec records each call's context deadline; syft can be made to
+// block until its context ends.
+type deadlineExec struct {
+	deadlines  map[string]time.Time
+	path       string
+	blockSyft  bool
+	grypeCalls int
+}
+
+func (f *deadlineExec) Run(ctx context.Context, name string, args []string, env []string) ([]byte, error) {
+	d, _ := ctx.Deadline()
+	f.deadlines[name] = d
+	if name == "syft" {
+		f.path = strings.TrimPrefix(args[2], "syft-json=")
+		if f.blockSyft {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}
+		return nil, nil
+	}
+	f.grypeCalls++
+	return []byte("{}"), nil
+}
+
+func TestScanSyftPipelineSharesOneDeadline(t *testing.T) {
+	fe := &deadlineExec{deadlines: map[string]time.Time{}}
+	r := NewCLIRunner(CLIOptions{SyftIncludeOwned: true, Timeout: time.Minute})
+	r.Exec = fe
+	if _, err := r.Scan(context.Background(), basicReq("")); err != nil {
+		t.Fatal(err)
+	}
+	s, g := fe.deadlines["syft"], fe.deadlines["grype"]
+	if s.IsZero() || !s.Equal(g) {
+		t.Fatalf("syft deadline %v, grype deadline %v: grype must keep the pipeline's deadline", s, g)
+	}
+}
+
+func TestScanSyftTimeoutSkipsGrypeAndCleansUp(t *testing.T) {
+	fe := &deadlineExec{deadlines: map[string]time.Time{}, blockSyft: true}
+	r := NewCLIRunner(CLIOptions{SyftIncludeOwned: true, Timeout: 50 * time.Millisecond})
+	r.Exec = fe
+	_, err := r.Scan(context.Background(), basicReq(""))
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("want deadline exceeded, got %v", err)
+	}
+	if fe.grypeCalls != 0 {
+		t.Error("grype must not run after a syft timeout")
+	}
+	if _, err := os.Stat(fe.path); !os.IsNotExist(err) {
+		t.Errorf("temp file must be removed, stat err = %v", err)
+	}
+}
