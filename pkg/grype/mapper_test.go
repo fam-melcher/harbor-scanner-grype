@@ -294,7 +294,7 @@ func TestMapCVSSVendorAttribute(t *testing.T) {
 	if len(got) != 2 {
 		t.Fatalf("want sources nvd and oracle, got %v", got)
 	}
-	oracle := got["oracle"]
+	oracle := got["secalert_us@oracle.com"]
 	if oracle["V3Score"] != 8.1 || oracle["V3Vector"] != "CVSS:3.1/AV:N" || oracle["V2Score"] != nil {
 		t.Errorf("oracle = %v", oracle)
 	}
@@ -436,5 +436,36 @@ func TestMapV4OnlyHasNoScore(t *testing.T) {
 	}
 	if _, has := it.VendorAttributes[AttrCVSS]; has {
 		t.Errorf("v4-only must not produce CVSS vendor attribute: %v", it.VendorAttributes[AttrCVSS])
+	}
+}
+
+// Real Grype output names the CWE identifier "cwe".
+func TestMapCWEIDsFromRealOutput(t *testing.T) {
+	rep := mustMap(t, newTestMapper(), loadDistroFixture(t))
+	for id, want := range map[string]string{"CVE-2026-4738": "CWE-119", "CVE-2026-121758": "CWE-126"} {
+		if got := findItem(t, rep, id).CweIDs; len(got) != 1 || got[0] != want {
+			t.Errorf("%s: cwe_ids = %q, want [%s]", id, got, want)
+		}
+	}
+}
+
+func TestMapDeduplicatesCWEIDs(t *testing.T) {
+	got := cweIDs([]CWE{{ID: "CWE-79", Source: "nvd@nist.gov"}, {ID: "CWE-79", Source: "security@ubuntu.com"}, {ID: "CWE-20"}})
+	if len(got) != 2 || got[0] != "CWE-79" || got[1] != "CWE-20" {
+		t.Errorf("cwe_ids = %q", got)
+	}
+}
+
+func TestCVSSSourceKeyKeepsDistinctSources(t *testing.T) {
+	for in, want := range map[string]string{
+		"":                         "nvd",
+		"NVD@nist.gov":             "nvd",
+		"secalert_us@oracle.com":   "secalert_us@oracle.com",
+		"cna@security.example.org": "cna@security.example.org",
+		"cna@security.example.net": "cna@security.example.net",
+	} {
+		if got := cvssSourceKey(in); got != want {
+			t.Errorf("cvssSourceKey(%q) = %q, want %q", in, got, want)
+		}
 	}
 }

@@ -54,7 +54,7 @@ const (
 //     from the related vulnerabilities when the match has none of its own
 //   - vendor_attributes["CVSS"] in Trivy's shape, which Harbor's portal
 //     renders in its CVSS3 column
-//   - cwe_ids from cwes, empty IDs dropped
+//   - cwe_ids from cwes, empty and repeated IDs dropped
 //   - report.Severity = highest item severity, SevUnknown if no items
 //   - items sorted by severity (desc), then id (asc), then package
 func (m *Mapper) Map(doc *Document, artifact harbor.Artifact) *harbor.ScanReport {
@@ -307,8 +307,10 @@ func preferredCVSS(cvss []Cvss) *harbor.CVSSDetails {
 
 func cweIDs(cwes []CWE) []string {
 	ids := make([]string, 0, len(cwes))
+	seen := map[string]bool{}
 	for _, c := range cwes {
-		if c.ID != "" {
+		if c.ID != "" && !seen[c.ID] {
+			seen[c.ID] = true
 			ids = append(ids, c.ID)
 		}
 	}
@@ -354,28 +356,13 @@ func trivyCVSS(cvss []Cvss) map[string]map[string]any {
 	return out
 }
 
-// cvssSourceKey maps a Grype CVSS source ("nvd@nist.gov",
-// "secalert_us@oracle.com", "security-advisories@github.com") to a short
-// key: "nvd" for NVD or an empty source, else the domain's first label.
+// cvssSourceKey maps a Grype CVSS source to the key shown in Harbor's CVSS3
+// column: "nvd" for NVD or an empty source, else the source as Grype reports
+// it (lower-cased), so distinct sources never share a key.
 func cvssSourceKey(source string) string {
 	s := strings.ToLower(strings.TrimSpace(source))
-	if s == "" || strings.Contains(s, "nvd") || strings.HasSuffix(s, "@nist.gov") {
+	if s == "" || s == "nvd@nist.gov" {
 		return "nvd"
 	}
-	if i := strings.LastIndexByte(s, '@'); i >= 0 {
-		s = s[i+1:]
-		if j := strings.IndexByte(s, '.'); j > 0 {
-			s = s[:j]
-		}
-	}
-	key := strings.Map(func(r rune) rune {
-		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' {
-			return r
-		}
-		return '_'
-	}, s)
-	if strings.Trim(key, "_") == "" {
-		return "nvd"
-	}
-	return key
+	return s
 }
