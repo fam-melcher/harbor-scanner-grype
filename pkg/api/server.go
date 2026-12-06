@@ -32,6 +32,8 @@ type Options struct {
 	RefreshAfter  int              // seconds for the Refresh-After header on 302 (default 15)
 	DBUpdatedAt   func() time.Time // for the metadata property, called per request; nil -> property omitted
 	Gate          *grype.Gate      // bounds concurrent scans and yields to DB updates; nil -> unbounded
+	QueueTimeout  time.Duration    // longest wait for a scan slot before the job fails; 0 -> no limit
+	JobTimeout    time.Duration    // limit for the whole job (scan and every SBOM); 0 -> each step only has the runner's own limit
 	MapperOptions grype.MapperOptions
 	SBOMEnabled   bool         // advertise and accept the sbom capability
 	Logger        *slog.Logger // nil -> slog.Default()
@@ -167,9 +169,14 @@ func (s *Server) runScan(j *job.Job) {
 	}()
 	// Wait for a scan slot while still Pending, so Harbor keeps polling.
 	if s.opts.Gate != nil {
-		release, err := s.opts.Gate.AcquireScan(context.Background())
+		ctx, cancel := context.Background(), context.CancelFunc(func() {})
+		if s.opts.QueueTimeout > 0 {
+			ctx, cancel = context.WithTimeout(ctx, s.opts.QueueTimeout)
+		}
+		release, err := s.opts.Gate.AcquireScan(ctx)
+		cancel()
 		if err != nil {
-			_ = s.store.SetError(j.ID, "wait for scan slot: "+err.Error())
+			_ = s.store.SetError(j.ID, "no scan slot within the queue timeout: "+err.Error())
 			return
 		}
 		defer release()
@@ -180,6 +187,13 @@ func (s *Server) runScan(j *job.Job) {
 	log := s.opts.Logger.With("job", j.ID, "repository", j.Request.Artifact.Repository, "digest", j.Request.Artifact.Digest)
 	log.Info("scan started")
 	start := time.Now()
+	// One deadline for every step, so a job asking for a scan and SBOMs
+	// cannot hold its slot for a multiple of the scan timeout.
+	ctx, cancel := context.Background(), context.CancelFunc(func() {})
+	if s.opts.JobTimeout > 0 {
+		ctx, cancel = context.WithTimeout(ctx, s.opts.JobTimeout)
+	}
+	defer cancel()
 	fail := func(what string, err error) {
 		log.Error(what+" failed", "error", err.Error(), "duration", time.Since(start).String())
 		_ = s.store.SetError(j.ID, err.Error())
@@ -187,7 +201,7 @@ func (s *Server) runScan(j *job.Job) {
 	wantVuln, sbomTypes, _, _ := parseCapabilities(j.Request, s.opts.SBOMEnabled)
 	var report *harbor.ScanReport
 	if wantVuln {
-		doc, err := s.runner.Scan(context.Background(), j.Request)
+		doc, err := s.runner.Scan(ctx, j.Request)
 		if err != nil {
 			fail("scan", err)
 			return
@@ -199,7 +213,7 @@ func (s *Server) runScan(j *job.Job) {
 	}
 	var sboms map[string]*harbor.SBOMReport
 	for _, mt := range sbomTypes {
-		data, err := s.runner.SBOM(context.Background(), j.Request, mt)
+		data, err := s.runner.SBOM(ctx, j.Request, mt)
 		if err != nil {
 			fail("sbom", err)
 			return
@@ -270,7 +284,7 @@ func (s *Server) handleReport(w http.ResponseWriter, r *http.Request) {
 	}
 	switch j.Status {
 	case job.StatusPending, job.StatusRunning:
-		w.Header().Set("Location", r.URL.Path)
+		w.Header().Set("Location", r.URL.RequestURI()) // keeps ?sbom_media_type=
 		w.Header().Set("Refresh-After", strconv.Itoa(s.opts.RefreshAfter))
 		w.WriteHeader(http.StatusFound)
 		return

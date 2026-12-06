@@ -103,7 +103,8 @@ Everything is an environment variable.
 | `SCANNER_PREFER_CVE` | `true` | report GHSA-only findings under their related CVE id |
 | `SCANNER_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
 | `SCANNER_GRYPE_DB_UPDATE_INTERVAL` | `6h` | run `grype db update` in-process this often, and once at startup if no DB is present (`0` = never update periodically). Scans wait while an update runs |
-| `SCANNER_MAX_CONCURRENT` | `2` | maximum parallel grype scan processes (>= 1); further jobs stay pending until a slot frees |
+| `SCANNER_MAX_CONCURRENT` | `2` | maximum parallel grype scan processes (>= 1); further jobs stay pending until a slot frees. Forced to 1 when `SCANNER_GRYPE_DB_AUTO_UPDATE` is on |
+| `SCANNER_QUEUE_TIMEOUT` | `30m` | how long a job waits for a scan slot before it fails (`0` = no limit) |
 | `SCANNER_SYFT_INCLUDE_OWNED_BINARIES` | `false` | catalog with Syft first so binaries owned by an OS package (e.g. a Go binary shipped by an Alpine package) are scanned too, then run `grype sbom:`. Both steps share one scan slot and the scan timeout |
 | `SCANNER_SYFT_PATH` | `syft` | path to the syft binary (used for SBOM generation and the option above) |
 | `SCANNER_STATUS_FROM_FIX` | `true` | set each finding's `status` from Grype's fix info (`fixed in <version>`, `not fixed`, `won't fix`, `unknown`) so fix changes reach Harbor on rescans, see FORK.md |
