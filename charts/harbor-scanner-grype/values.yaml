@@ -33,6 +33,18 @@ config:
   grypeDBAutoUpdate: false
   preferCVE: true
   logLevel: info
+  # Run `grype db update` in-process this often ("0" disables); scans wait
+  # while an update runs.
+  grypeDBUpdateInterval: 6h
+  # Maximum parallel grype processes; further jobs stay pending.
+  maxConcurrent: 2
+  # How long a job waits for a scan slot before it fails.
+  queueTimeout: 30m
+
+# Size limit of the emptyDir that holds the Grype DB, e.g. 10Gi. An update
+# needs room for the old and the new database at once; a limit that is too
+# small gets the pod evicted. Empty means no limit.
+dbVolumeSizeLimit: ""
 
 # The adapter has no auth of its own; the ServiceAccount is for the cluster
 # network policy / pod identity, not for pulling images.

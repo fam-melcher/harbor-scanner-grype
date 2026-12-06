@@ -4,22 +4,26 @@ package config
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 )
 
 // Configuration keys.
 const (
-	keyAddr            = "SCANNER_API_ADDR"
-	keyGrypePath       = "SCANNER_GRYPE_PATH"
-	keyScanTimeout     = "SCANNER_SCAN_TIMEOUT"
-	keyJobTTL          = "SCANNER_JOB_TTL"
-	keyCleanupInterval = "SCANNER_CLEANUP_INTERVAL"
-	keyInsecureSkipTLS = "SCANNER_REGISTRY_INSECURE_SKIP_TLS"
-	keyUseHTTP         = "SCANNER_REGISTRY_USE_HTTP"
-	keyDBAutoUpdate    = "SCANNER_GRYPE_DB_AUTO_UPDATE"
-	keyPreferCVE       = "SCANNER_PREFER_CVE"
-	keyLogLevel        = "SCANNER_LOG_LEVEL"
+	keyAddr             = "SCANNER_API_ADDR"
+	keyGrypePath        = "SCANNER_GRYPE_PATH"
+	keyScanTimeout      = "SCANNER_SCAN_TIMEOUT"
+	keyJobTTL           = "SCANNER_JOB_TTL"
+	keyCleanupInterval  = "SCANNER_CLEANUP_INTERVAL"
+	keyInsecureSkipTLS  = "SCANNER_REGISTRY_INSECURE_SKIP_TLS"
+	keyUseHTTP          = "SCANNER_REGISTRY_USE_HTTP"
+	keyDBAutoUpdate     = "SCANNER_GRYPE_DB_AUTO_UPDATE"
+	keyPreferCVE        = "SCANNER_PREFER_CVE"
+	keyLogLevel         = "SCANNER_LOG_LEVEL"
+	keyDBUpdateInterval = "SCANNER_GRYPE_DB_UPDATE_INTERVAL"
+	keyMaxConcurrent    = "SCANNER_MAX_CONCURRENT"
+	keyQueueTimeout     = "SCANNER_QUEUE_TIMEOUT"
 )
 
 // Config of the adapter process.
@@ -34,6 +38,10 @@ type Config struct {
 	DBAutoUpdate    bool          // SCANNER_GRYPE_DB_AUTO_UPDATE, default false
 	PreferCVE       bool          // SCANNER_PREFER_CVE, default true
 	LogLevel        string        // SCANNER_LOG_LEVEL, default "info" (debug|info|warn|error)
+
+	DBUpdateInterval time.Duration // SCANNER_GRYPE_DB_UPDATE_INTERVAL, default 6h; 0 disables periodic updates
+	MaxConcurrent    int           // SCANNER_MAX_CONCURRENT, default 2; at least 1
+	QueueTimeout     time.Duration // SCANNER_QUEUE_TIMEOUT, default 30m; how long a job waits for a scan slot, 0 = no limit
 }
 
 // Getenv is the lookup function; tests override it. Empty string means unset.
@@ -51,6 +59,10 @@ func Load(getenv Getenv) (Config, error) {
 		CleanupInterval: 5 * time.Minute,
 		PreferCVE:       true,
 		LogLevel:        "info",
+
+		DBUpdateInterval: 6 * time.Hour,
+		MaxConcurrent:    2,
+		QueueTimeout:     30 * time.Minute,
 	}
 
 	if v := getenv(keyAddr); v != "" {
@@ -67,6 +79,8 @@ func Load(getenv Getenv) (Config, error) {
 		{keyScanTimeout, &c.ScanTimeout},
 		{keyJobTTL, &c.JobTTL},
 		{keyCleanupInterval, &c.CleanupInterval},
+		{keyDBUpdateInterval, &c.DBUpdateInterval},
+		{keyQueueTimeout, &c.QueueTimeout},
 	}
 	for _, d := range durations {
 		v := getenv(d.key)
@@ -77,7 +91,18 @@ func Load(getenv Getenv) (Config, error) {
 		if err != nil {
 			return Config{}, fmt.Errorf("%s: %w", d.key, err)
 		}
+		if parsed < 0 {
+			return Config{}, fmt.Errorf("%s: must not be negative, got %q", d.key, v)
+		}
 		*d.dst = parsed
+	}
+
+	if v := getenv(keyMaxConcurrent); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 {
+			return Config{}, fmt.Errorf("%s: invalid value %q (want an integer >= 1)", keyMaxConcurrent, v)
+		}
+		c.MaxConcurrent = n
 	}
 
 	bools := []struct {

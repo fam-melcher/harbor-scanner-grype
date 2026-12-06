@@ -54,7 +54,7 @@ type CLIOptions struct {
 	Timeout         time.Duration // per scan, default 5m
 	InsecureSkipTLS bool          // GRYPE_REGISTRY_INSECURE_SKIP_TLS_VERIFY
 	UseHTTP         bool          // GRYPE_REGISTRY_INSECURE_USE_HTTP
-	DBAutoUpdate    bool          // GRYPE_DB_AUTO_UPDATE (default false: DB is refreshed by the container/cron, not per scan)
+	DBAutoUpdate    bool          // GRYPE_DB_AUTO_UPDATE (default false: the adapter refreshes the DB on an interval, not per scan)
 }
 
 // CLIRunner shells out to the grype binary.
@@ -224,6 +224,15 @@ func (r *CLIRunner) DBBuilt(ctx context.Context) (time.Time, error) {
 		return time.Time{}, errors.New("grype db status: no valid database installed")
 	}
 	return built, nil
+}
+
+// UpdateDB runs `grype db update`, with the same binary and process
+// environment as scans (so GRYPE_DB_CACHE_DIR applies).
+func (r *CLIRunner) UpdateDB(ctx context.Context) error {
+	if _, err := r.Exec.Run(ctx, r.Opts.Path, []string{"db", "update"}, []string{EnvCheckAppUpdate + "=false"}); err != nil {
+		return fmt.Errorf("grype db update: %w", err)
+	}
+	return nil
 }
 
 // versionOutput is the subset of `grype version -o json` we consume.

@@ -58,6 +58,15 @@ spec:
             - name: http
               containerPort: {{ .Values.service.port }}
               protocol: TCP
+          # Without a DB the adapter downloads it before it serves; give
+          # that up to 15 minutes before liveness takes over.
+          startupProbe:
+            httpGet:
+              path: {{ .Values.probePath }}
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 90
           livenessProbe:
             httpGet:
               path: {{ .Values.probePath }}
@@ -84,4 +93,9 @@ spec:
             {{- include "harbor-scanner-grype.dbMount" . | nindent 12 }}
       volumes:
         - name: grype-db
+          {{- if .Values.dbVolumeSizeLimit }}
+          emptyDir:
+            sizeLimit: {{ .Values.dbVolumeSizeLimit }}
+          {{- else }}
           emptyDir: {}
+          {{- end }}

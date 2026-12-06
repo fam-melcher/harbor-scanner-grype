@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -293,4 +294,105 @@ func TestMethodNotAllowedAndUnknownRoute(t *testing.T) {
 	if rr := do(s, http.MethodGet, BasePath+"/nope", nil, ""); rr.Code != http.StatusNotFound {
 		t.Errorf("unknown route = %d, want 404", rr.Code)
 	}
+}
+
+// countingRunner records the peak number of concurrent scans.
+type countingRunner struct {
+	fakeRunner
+	mu           sync.Mutex
+	running, max int
+}
+
+func (c *countingRunner) Scan(ctx context.Context, req harbor.ScanRequest) (*grype.Document, error) {
+	c.mu.Lock()
+	c.running++
+	if c.running > c.max {
+		c.max = c.running
+	}
+	c.mu.Unlock()
+	defer func() { c.mu.Lock(); c.running--; c.mu.Unlock() }()
+	return c.fakeRunner.Scan(ctx, req)
+}
+
+func (c *countingRunner) peak() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.max
+}
+
+func TestQueuedScansStayPendingUntilSlotFrees(t *testing.T) {
+	cr := &countingRunner{fakeRunner: fakeRunner{doc: &grype.Document{}, release: make(chan struct{})}}
+	store := job.NewMemoryStore()
+	s := New(Options{Scanner: harbor.Scanner{Name: "Grype"}, Gate: grype.NewGate(1)}, store, cr)
+
+	first := postScan(t, s)
+	deadline := time.Now().Add(2 * time.Second)
+	for cr.peak() < 1 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	second := postScan(t, s)
+	time.Sleep(50 * time.Millisecond)
+
+	j, err := store.Get(second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if j.Status != job.StatusPending {
+		t.Fatalf("queued job status = %v, want pending", j.Status)
+	}
+	if rr := do(s, http.MethodGet, BasePath+"/scan/"+second+"/report", nil, ""); rr.Code != http.StatusFound {
+		t.Fatalf("queued report = %d, want 302", rr.Code)
+	}
+
+	close(cr.release)
+	for _, id := range []string{first, second} {
+		if rr := waitFinished(t, s, id); rr.Code != http.StatusOK {
+			t.Fatalf("scan %s = %d %s", id, rr.Code, rr.Body.String())
+		}
+	}
+	if cr.peak() != 1 {
+		t.Fatalf("peak concurrency = %d, want 1", cr.peak())
+	}
+}
+
+func TestMetadataTracksLiveDBTimestamp(t *testing.T) {
+	var mu sync.Mutex
+	built := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	s := New(Options{Scanner: harbor.Scanner{Name: "Grype"}, DBUpdatedAt: func() time.Time {
+		mu.Lock()
+		defer mu.Unlock()
+		return built
+	}}, job.NewMemoryStore(), &fakeRunner{})
+
+	get := func() string { return s.Metadata().Properties[harbor.PropVulnDBUpdatedAt] }
+	if got := get(); got != "2026-12-01T00:00:00Z" {
+		t.Fatalf("before update = %q", got)
+	}
+	mu.Lock()
+	built = built.Add(24 * time.Hour)
+	mu.Unlock()
+	if got := get(); got != "2026-12-02T00:00:00Z" {
+		t.Fatalf("after update = %q", got)
+	}
+}
+
+func TestQueuedScanFailsAfterQueueTimeout(t *testing.T) {
+	cr := &countingRunner{fakeRunner: fakeRunner{doc: &grype.Document{}, release: make(chan struct{})}}
+	store := job.NewMemoryStore()
+	s := New(Options{Scanner: harbor.Scanner{Name: "Grype"}, Gate: grype.NewGate(1), QueueTimeout: 50 * time.Millisecond}, store, cr)
+	defer close(cr.release)
+
+	postScan(t, s)
+	deadline := time.Now().Add(2 * time.Second)
+	for cr.peak() < 1 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	second := postScan(t, s)
+	for time.Now().Before(deadline) {
+		if j, err := store.Get(second); err == nil && j.Status == job.StatusFailed {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("queued job did not fail after the queue timeout")
 }

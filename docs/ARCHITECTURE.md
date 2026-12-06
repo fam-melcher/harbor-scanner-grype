@@ -16,7 +16,7 @@ and Harbor upgrades without code changes.
 | In-memory job store, exactly one replica | Harbor polls the same adapter URL; a Redis store can be added behind `job.Store` later, the API does not change |
 | Registry credentials passed to grype via environment variables, never on argv | argv is visible in `ps`; env of a child process is not |
 | Prefer CVE identifiers over GHSA in reports | Harbor's CVE allowlist (the exception mechanism) matches on ID; a GHSA-only finding could not be waived |
-| Grype DB refreshed by the container start / a sidecar cron, not per scan | scan latency and registry-rate predictability; `SCANNER_GRYPE_DB_AUTO_UPDATE=true` opts back in |
+| Grype DB refreshed in-process on an interval (`SCANNER_GRYPE_DB_UPDATE_INTERVAL`), not per scan; scans wait while it runs | scan latency and registry-rate predictability; `SCANNER_GRYPE_DB_AUTO_UPDATE=true` opts back in |
 
 ## Packages
 
@@ -92,7 +92,10 @@ enforced), Service :8080, ServiceAccount, probes on `/healthz`, env from
 `values.config`. Image: multi-stage Dockerfile, runtime = distroless +
 `grype` binary copied from `anchore/grype:<version>`. The Grype DB is
 fetched at container start (`grype db update`) via an init step, so the
-first scan does not pay for it.
+first scan does not pay for it, and refreshed by the adapter itself
+afterwards. `grype db update` removes the live database before moving the
+new one in place, so an update waits for running scans and new scans wait
+for it.
 
 ## Registration in Harbor (verified 2026-09-07)
 
