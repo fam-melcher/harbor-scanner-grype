@@ -573,10 +573,12 @@ var knownSources = map[string]string{
 
 // cvssSourceKey maps a Grype CVSS source to the key shown in Harbor's CVSS3
 // column: a short name for well-known sources, else the source as Grype
-// reports it (lower-cased), so distinct sources never share a key (compared case-insensitively). Grype
-// leaves the source empty for GitHub advisory and distro scores; those are
-// keyed by the namespace of the record they came from: github:* -> "ghsa",
-// <distro>:distro:* -> the distro, nvd:* -> "nvd", anything else -> "grype".
+// reports it (lower-cased), so distinct sources keep distinct keys (compared
+// case-insensitively; a source literally named like a derived key, such as
+// "ghsa", would share it). Grype leaves the source empty for GitHub advisory
+// and distro scores; those are keyed by the namespace of the record they came
+// from: github:* -> "ghsa", <distro>:distro:* -> the distro, nvd:* -> "nvd",
+// anything else -> "grype".
 func cvssSourceKey(source, namespace string) string {
 	s := strings.ToLower(strings.TrimSpace(source))
 	if s != "" {

@@ -184,7 +184,7 @@ func TestMapPrefersCVEOverGHSA(t *testing.T) {
 		t.Errorf("links = %v", g.Links)
 	}
 	if p := g.PreferredCVSS; p == nil || p.ScoreV3 == nil || *p.ScoreV3 != 9.8 || p.VectorV3 != "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H" {
-		t.Errorf("no CVSS on the match itself: preferred_cvss must come from the related CVE, got %+v", g.PreferredCVSS)
+		t.Errorf("the GHSA has no score of its own, so preferred_cvss must be the related CVE's 9.8, got %+v", g.PreferredCVSS)
 	}
 	if m, _ := g.VendorAttributes[AttrCVSS].(map[string]map[string]any); len(m) != 1 || m["nvd"]["V3Score"] != 9.8 {
 		t.Errorf("CVSS = %v, want only nvd 9.8", g.VendorAttributes[AttrCVSS])
