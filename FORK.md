@@ -83,13 +83,9 @@ Report-mapping bugs in `pkg/grype/mapper.go`, present upstream, fixed here (v0.3
 7. **CWE IDs** (v0.5.1). Grype writes `vulnerability.cwes[]` as `{cve, cwe, source, type}`; the model
    decoded `id`, so every CWE ID was empty. The model reads `cwe`; repeated IDs are reported once.
 
-Changes from the upstream review (v0.5.1): fix-version selection compares versions by the format
-Grype names in the constraint (dpkg ordering for `deb`, PEP 440 for `python`, SemVer pre-release
-rules for `semantic`, `golang` and `jvm`, legacy Java `1.8.0_512` as `8.0.512`); for `apk` and
-`rpm` the first `fix.versions` entry is kept. CVSS sources outside the table of known sources keep
+Changes from the upstream review (v0.5.1): CVSS sources outside the table of known sources keep
 their full name as key instead of a shortened label, so two sources can no longer share a key.
-Numeric SemVer pre-release and PEP 440 local segments are ASCII digit runs compared by value at
-any length (`-1` is alphanumeric, long numbers no longer overflow).
+(v0.5.1 also refined the adapter's own version comparators; v0.5.2 removed them.)
 
 Scheduling (v0.5.1): a job that gets no scan slot within `SCANNER_QUEUE_TIMEOUT` (default 30m)
 fails; a canceled wait never takes a slot. The scan and every SBOM of a job share one deadline
@@ -98,8 +94,12 @@ a DB at startup the adapter downloads it before serving and exits if that fails.
 report's `Location` keeps `sbom_media_type`.
 SPDX and CycloneDX for one job come from a single Syft catalog; a `null` SBOM fails the job.
 
-Changes in v0.5.2: fix-version selection uses Grype's `suggestedVersion` (see upstream bug 1). The
-version comparators of v0.3.0 to v0.5.1 are removed, so the format-specific rules above no longer apply.
+Changes in v0.5.2: fix-version selection uses Grype's `suggestedVersion` (see upstream bug 1); the
+adapter's own version comparators of v0.3.0 to v0.5.1 are removed. Grype's rule is "smallest fix
+above the installed version", so a package newer than every listed fix of its own line gets the
+next line's fix. `suggestedVersion` needs Grype v0.89 or later; with an older binary
+(`SCANNER_GRYPE_PATH`) the first `fix.versions` entry is reported again. v0.5.3 adds a test on real
+Grype v0.122.1 output.
 
 Known limit: CVSS v4-only findings (e.g. CVE-2026-4738) show no score. Harbor 2.15.4's report model
 (`preferred_cvss`) and portal only know CVSS v3 and v2, and v4 is deliberately not put into v3 fields.

@@ -1,0 +1,476 @@
+{
+  "matches": [
+    {
+      "vulnerability": {
+        "id": "CVE-2026-114938",
+        "dataSource": "https://nvd.nist.gov/vuln/detail/CVE-2026-114938",
+        "namespace": "nvd:cpe",
+        "severity": "High",
+        "urls": [
+          "https://www.oracle.com/security-alerts/cspunov2026.html",
+          "http://www.openwall.com/lists/oss-security/2026/11/17/31",
+          "http://www.openwall.com/lists/oss-security/2026/11/19/5",
+          "https://access.redhat.com/security/cve/cve-2026-114938",
+          "https://calif.io/java4shell",
+          "https://github.com/Azure/azure-functions-java-worker/issues/909",
+          "https://github.com/chainguard-dev/cg-skills/pull/17",
+          "https://github.com/corretto/corretto-27/blob/27.0.1.1.4/CHANGELOG.md",
+          "https://news.ycombinator.com/item?id=50538240",
+          "https://shiro.apache.org/blog/2026/11/apache-shiro-java4shell.html",
+          "https://ubuntu.com/security/CVE-2026-114938",
+          "https://www.cisa.gov/news-events/alerts/2026/11/17/critical-java-vulnerability-requires-immediate-patching",
+          "https://cert-portal.siemens.com/productcert/html/ssa-272816.html",
+          "https://cert-portal.siemens.com/productcert/html/ssa-489635.html",
+          "https://cert-portal.siemens.com/productcert/html/ssa-810379.html",
+          "https://openjdk.org/groups/vulnerability/advisories/2026-11-17"
+        ],
+        "description": "Vulnerability in the Oracle Java SE, Oracle GraalVM for JDK, Oracle GraalVM Enterprise Edition product of Oracle Java SE (component: Compiler).  Supported versions that are affected are Oracle Java SE: 8u511b33-perf, 17.0.21.0.3, 21.0.13.0.3, 25.0.5.0.3, 27.0.1.0.3; Oracle GraalVM for JDK: 17.0.21.0.3 and  21.0.13.0.3; Oracle GraalVM Enterprise Edition: 21.3.20.0.3. Difficult to exploit vulnerability allows unauthenticated attacker with network access via multiple protocols to compromise Oracle Java SE, Oracle GraalVM for JDK, Oracle GraalVM Enterprise Edition.  Successful attacks of this vulnerability can result in takeover of Oracle Java SE, Oracle GraalVM for JDK, Oracle GraalVM Enterprise Edition. Note: This vulnerability can only be exploited by supplying data to APIs in the specified Component without using Untrusted Java Web Start applications or Untrusted Java applets, such as through a web service. CVSS 3.1 Base Score 8.1 (Confidentiality, Integrity and Availability impacts).  CVSS Vector: (CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:H).",
+        "cvss": [
+          {
+            "source": "secalert_us@oracle.com",
+            "type": "Secondary",
+            "version": "3.1",
+            "vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:H",
+            "metrics": {
+              "baseScore": 8.1,
+              "exploitabilityScore": 2.3,
+              "impactScore": 5.9
+            },
+            "vendorMetadata": {}
+          }
+        ],
+        "epss": [
+          {
+            "cve": "CVE-2026-114938",
+            "epss": 0.72539,
+            "percentile": 0.99458,
+            "date": "2026-12-10"
+          }
+        ],
+        "cwes": [
+          {
+            "cve": "CVE-2026-114938",
+            "cwe": "CWE-122",
+            "source": "134c704f-9b21-4f2e-91b3-4a467353bcc0",
+            "type": "Secondary"
+          }
+        ],
+        "fix": {
+          "versions": [
+            "17.0.21.1",
+            "21.0.13.1",
+            "25.0.5.1",
+            "27.0.1.1"
+          ],
+          "state": "fixed",
+          "available": [
+            {
+              "version": "17.0.21.1",
+              "date": "2026-11-18",
+              "kind": "first-observed"
+            },
+            {
+              "version": "21.0.13.1",
+              "date": "2026-11-18",
+              "kind": "first-observed"
+            },
+            {
+              "version": "25.0.5.1",
+              "date": "2026-11-18",
+              "kind": "first-observed"
+            },
+            {
+              "version": "27.0.1.1",
+              "date": "2026-11-18",
+              "kind": "first-observed"
+            }
+          ]
+        },
+        "advisories": [],
+        "risk": 56.58042
+      },
+      "relatedVulnerabilities": [],
+      "matchDetails": [
+        {
+          "type": "cpe-match",
+          "matcher": "stock-matcher",
+          "searchedBy": {
+            "namespace": "nvd:cpe",
+            "cpes": [
+              "cpe:2.3:a:oracle:openjdk:21.0.13:*:*:*:*:*:*:*"
+            ],
+            "package": {
+              "name": "openjdk",
+              "version": "21.0.13+9-LTS"
+            }
+          },
+          "found": {
+            "vulnerabilityID": "CVE-2026-114938",
+            "versionConstraint": ">= 12, < 17.0.21.1||>= 18, < 21.0.13.1||>= 22, < 25.0.5.1||>= 26, < 27.0.1.1 (jvm)",
+            "cpes": [
+              "cpe:2.3:a:oracle:openjdk:*:*:*:*:*:*:*:*"
+            ]
+          },
+          "fix": {
+            "suggestedVersion": "21.0.13.1"
+          }
+        }
+      ],
+      "artifact": {
+        "id": "1d7d4f4699fc0e68",
+        "name": "openjdk",
+        "version": "21.0.13+9-LTS",
+        "type": "binary",
+        "language": "",
+        "purl": "pkg:generic/oracle/openjdk@21.0.13%2B9-LTS?repository_url=https%3A%2F%2Fgithub.com%2Fadoptium%2Fjdk21u.git",
+        "metadataType": "JavaVMInstallationMetadata"
+      }
+    },
+    {
+      "vulnerability": {
+        "id": "GO-2026-6859",
+        "dataSource": "https://go.dev/cl/862185",
+        "namespace": "govulndb:language:go",
+        "severity": "Medium",
+        "urls": [
+          "https://go.dev/issue/82563",
+          "https://groups.google.com/g/golang-announce/c/iY8TY0wWgbM"
+        ],
+        "description": "For HTTP/1 servers, when MaxBytesReader's limit is exceeded, \"Connection: close\" header is automatically set without synchronization, which might race with another header being set explicitly in the server handler. As a result, an HTTP/1 server that utilizes MaxBytesReader or MaxBytesHandler can crash due to runtime panic if its handler reads the request body concurrently with writing the response header.",
+        "cvss": [
+          {
+            "source": "134c704f-9b21-4f2e-91b3-4a467353bcc0",
+            "type": "Secondary",
+            "version": "3.1",
+            "vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:H",
+            "metrics": {
+              "baseScore": 5.9,
+              "exploitabilityScore": 2.3,
+              "impactScore": 3.6
+            },
+            "vendorMetadata": {}
+          }
+        ],
+        "epss": [
+          {
+            "cve": "CVE-2026-97054",
+            "epss": 0.00479,
+            "percentile": 0.43023,
+            "date": "2026-12-10"
+          }
+        ],
+        "cwes": [
+          {
+            "cve": "CVE-2026-97054",
+            "cwe": "CWE-362",
+            "source": "134c704f-9b21-4f2e-91b3-4a467353bcc0",
+            "type": "Secondary"
+          },
+          {
+            "cve": "CVE-2026-97054",
+            "cwe": "CWE-820",
+            "source": "134c704f-9b21-4f2e-91b3-4a467353bcc0",
+            "type": "Secondary"
+          }
+        ],
+        "fix": {
+          "versions": [
+            "1.26.11",
+            "1.27.4"
+          ],
+          "state": "fixed",
+          "available": [
+            {
+              "version": "1.26.11",
+              "date": "2026-11-10",
+              "kind": "release"
+            },
+            {
+              "version": "1.27.4",
+              "date": "2026-11-10",
+              "kind": "release"
+            }
+          ]
+        },
+        "advisories": [],
+        "risk": 0.26105500000000004
+      },
+      "relatedVulnerabilities": [
+        {
+          "id": "CVE-2026-97054",
+          "dataSource": "https://nvd.nist.gov/vuln/detail/CVE-2026-97054",
+          "namespace": "nvd:cpe",
+          "severity": "Medium",
+          "cvss": [
+            {
+              "source": "134c704f-9b21-4f2e-91b3-4a467353bcc0",
+              "type": "Secondary",
+              "version": "3.1",
+              "vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:H",
+              "metrics": {
+                "baseScore": 5.9,
+                "exploitabilityScore": 2.3,
+                "impactScore": 3.6
+              },
+              "vendorMetadata": {}
+            }
+          ],
+          "description": "For HTTP/1 servers, when MaxBytesReader's limit is exceeded, \"Connection: close\" header is automatically set without synchronization, which might race with another header being set explicitly in the server handler. As a result, an HTTP/1 server that utilizes MaxBytesReader or MaxBytesHandler can crash due to runtime panic if its handler reads the request body concurrently with writing the response header."
+        }
+      ],
+      "matchDetails": [
+        {
+          "type": "exact-direct-match",
+          "matcher": "go-module-matcher",
+          "searchedBy": {
+            "language": "go",
+            "namespace": "govulndb:language:go",
+            "package": {
+              "name": "stdlib",
+              "version": "go1.27.3"
+            }
+          },
+          "found": {
+            "vulnerabilityID": "GO-2026-6859",
+            "versionConstraint": "<1.26.11||>=1.27.0-0,<1.27.4 (go)",
+            "matchedSymbols": [
+              "net/http.CanonicalHeaderKey",
+              "net/http.Client.CloseIdleConnections",
+              "net/http.Client.Do",
+              "net/http.Cookie.String",
+              "net/http.Error",
+              "net/http.HandlerFunc.ServeHTTP",
+              "net/http.Header.Add",
+              "net/http.Header.Del",
+              "net/http.Header.Get",
+              "net/http.Header.Set",
+              "net/http.Header.Write",
+              "net/http.Header.WriteSubset",
+              "net/http.NewRequestWithContext",
+              "net/http.NotFound",
+              "net/http.ParseSetCookie",
+              "net/http.ProxyFromEnvironment",
+              "net/http.ReadResponse",
+              "net/http.Redirect",
+              "net/http.Request.AddCookie",
+              "net/http.Request.BasicAuth",
+              "net/http.Request.Cookies",
+              "net/http.Request.SetBasicAuth",
+              "net/http.Request.Write",
+              "net/http.Response.Cookies",
+              "net/http.ServeMux.Handle",
+              "net/http.ServeMux.ServeHTTP",
+              "net/http.Server.Close",
+              "net/http.Server.Serve",
+              "net/http.Server.Shutdown",
+              "net/http.Transport.CancelRequest",
+              "net/http.Transport.CloseIdleConnections",
+              "net/http.Transport.RoundTrip",
+              "net/http.body.Close",
+              "net/http.body.Read",
+              "net/http.bodyEOFSignal.Close",
+              "net/http.bodyEOFSignal.Read",
+              "net/http.bodyLocked.Read",
+              "net/http.bufioFlushWriter.Write",
+              "net/http.cancelTimerBody.Close",
+              "net/http.cancelTimerBody.Read",
+              "net/http.checkConnErrorWriter.Write",
+              "net/http.chunkWriter.Write",
+              "net/http.connReader.Read",
+              "net/http.connectMethodKey.String",
+              "net/http.expectContinueReader.Close",
+              "net/http.expectContinueReader.Read",
+              "net/http.extraHeader.Write",
+              "net/http.globalOptionsHandler.ServeHTTP",
+              "net/http.gzipReader.Close",
+              "net/http.gzipReader.Read",
+              "net/http.http2ClientConn.RoundTrip",
+              "net/http.http2Handler.ServeHTTP",
+              "net/http.http2ResponseWriter.Flush",
+              "net/http.http2RoundTripper.RoundTrip",
+              "net/http.http3ServerHandler.ServeHTTP",
+              "net/http.initALPNRequest.ServeHTTP",
+              "net/http.maxBytesReader.Close",
+              "net/http.maxBytesReader.Read",
+              "net/http.onceCloseListener.Close",
+              "net/http.persistConn.Read",
+              "net/http.persistConnWriter.ReadFrom",
+              "net/http.persistConnWriter.Write",
+              "net/http.readTrackingBody.Close",
+              "net/http.readTrackingBody.Read",
+              "net/http.readWriteCloserBody.CloseWrite",
+              "net/http.readWriteCloserBody.Read",
+              "net/http.redirectHandler.ServeHTTP",
+              "net/http.response.Flush",
+              "net/http.response.FlushError",
+              "net/http.response.Hijack",
+              "net/http.response.ReadFrom",
+              "net/http.response.Write",
+              "net/http.response.WriteHeader",
+              "net/http.response.WriteString",
+              "net/http.serverHandler.ServeHTTP",
+              "net/http.socksDialer.DialWithConn",
+              "net/http.socksUsernamePassword.Authenticate",
+              "net/http.stringWriter.WriteString",
+              "net/http.transportReadFromServerError.Error",
+              "net/http.unencryptedHTTP2Request.ServeHTTP"
+            ]
+          },
+          "fix": {
+            "suggestedVersion": "1.27.4"
+          }
+        }
+      ],
+      "artifact": {
+        "id": "fca3f0a93b8c72f9",
+        "name": "stdlib",
+        "version": "go1.27.3",
+        "type": "go-module",
+        "language": "go",
+        "purl": "pkg:golang/stdlib@1.27.3",
+        "metadataType": "GolangBinMetadata"
+      }
+    },
+    {
+      "vulnerability": {
+        "id": "CVE-2026-114939",
+        "dataSource": "https://nvd.nist.gov/vuln/detail/CVE-2026-114939",
+        "namespace": "nvd:cpe",
+        "severity": "High",
+        "urls": [
+          "https://www.oracle.com/security-alerts/cspunov2026.html",
+          "https://openjdk.org/groups/vulnerability/advisories/2026-11-17"
+        ],
+        "description": "Vulnerability in the Oracle Java SE, Oracle GraalVM for JDK, Oracle GraalVM Enterprise Edition product of Oracle Java SE (component: JGSS).  Supported versions that are affected are Oracle Java SE: 8u511b33, 8u511b33-perf, 11.0.33.0.3, 17.0.21.0.3,  21.0.13.0.3, 25.0.5.0.3, 27.0.1.0.3; Oracle GraalVM for JDK: 17.0.21.0.3 and  21.0.13.0.3; Oracle GraalVM Enterprise Edition: 21.3.20.0.3. Difficult to exploit vulnerability allows unauthenticated attacker with network access via multiple protocols to compromise Oracle Java SE, Oracle GraalVM for JDK, Oracle GraalVM Enterprise Edition.  Successful attacks of this vulnerability can result in  unauthorized creation, deletion or modification access to critical data or all Oracle Java SE, Oracle GraalVM for JDK, Oracle GraalVM Enterprise Edition accessible data as well as  unauthorized access to critical data or complete access to all Oracle Java SE, Oracle GraalVM for JDK, Oracle GraalVM Enterprise Edition accessible data. Note: This vulnerability applies to Java deployments, typically in clients running sandboxed Java Web Start applications or sandboxed Java applets, that load and run untrusted code (e.g., code that comes from the internet) and rely on the Java sandbox for security. This vulnerability does not apply to Java deployments, typically in servers, that load and run only trusted code (e.g., code installed by an administrator). CVSS 3.1 Base Score 7.4 (Confidentiality and Integrity impacts).  CVSS Vector: (CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N).",
+        "cvss": [
+          {
+            "source": "secalert_us@oracle.com",
+            "type": "Secondary",
+            "version": "3.1",
+            "vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N",
+            "metrics": {
+              "baseScore": 7.4,
+              "exploitabilityScore": 2.3,
+              "impactScore": 5.2
+            },
+            "vendorMetadata": {}
+          }
+        ],
+        "epss": [
+          {
+            "cve": "CVE-2026-114939",
+            "epss": 0.0031,
+            "percentile": 0.25518,
+            "date": "2026-12-10"
+          }
+        ],
+        "cwes": [
+          {
+            "cve": "CVE-2026-114939",
+            "cwe": "CWE-284",
+            "source": "134c704f-9b21-4f2e-91b3-4a467353bcc0",
+            "type": "Secondary"
+          }
+        ],
+        "fix": {
+          "versions": [
+            "1.8.0_513",
+            "8.0.513",
+            "11.0.33.1",
+            "17.0.21.1",
+            "21.0.13.1",
+            "25.0.5.1",
+            "27.0.1.1"
+          ],
+          "state": "fixed",
+          "available": [
+            {
+              "version": "1.8.0_513",
+              "date": "2026-11-20",
+              "kind": "first-observed"
+            },
+            {
+              "version": "8.0.513",
+              "date": "2026-11-20",
+              "kind": "first-observed"
+            },
+            {
+              "version": "17.0.21.1",
+              "date": "2026-11-20",
+              "kind": "first-observed"
+            },
+            {
+              "version": "21.0.13.1",
+              "date": "2026-11-20",
+              "kind": "first-observed"
+            },
+            {
+              "version": "25.0.5.1",
+              "date": "2026-11-20",
+              "kind": "first-observed"
+            },
+            {
+              "version": "27.0.1.1",
+              "date": "2026-11-20",
+              "kind": "first-observed"
+            },
+            {
+              "version": "11.0.33.1",
+              "date": "2026-11-20",
+              "kind": "first-observed"
+            }
+          ]
+        },
+        "advisories": [],
+        "risk": 0.23095
+      },
+      "relatedVulnerabilities": [],
+      "matchDetails": [
+        {
+          "type": "cpe-match",
+          "matcher": "stock-matcher",
+          "searchedBy": {
+            "namespace": "nvd:cpe",
+            "cpes": [
+              "cpe:2.3:a:oracle:openjdk:21.0.13:*:*:*:*:*:*:*"
+            ],
+            "package": {
+              "name": "openjdk",
+              "version": "21.0.13+9-LTS"
+            }
+          },
+          "found": {
+            "vulnerabilityID": "CVE-2026-114939",
+            "versionConstraint": "< 1.8.0_513||>= 1.9, < 8.0.513||>= 12, < 17.0.21.1||>= 18, < 21.0.13.1||>= 22, < 25.0.5.1||>= 26, < 27.0.1.1||>= 9, < 11.0.33.1 (jvm)",
+            "cpes": [
+              "cpe:2.3:a:oracle:openjdk:*:*:*:*:*:*:*:*"
+            ]
+          },
+          "fix": {
+            "suggestedVersion": "21.0.13.1"
+          }
+        }
+      ],
+      "artifact": {
+        "id": "1d7d4f4699fc0e68",
+        "name": "openjdk",
+        "version": "21.0.13+9-LTS",
+        "type": "binary",
+        "language": "",
+        "purl": "pkg:generic/oracle/openjdk@21.0.13%2B9-LTS?repository_url=https%3A%2F%2Fgithub.com%2Fadoptium%2Fjdk21u.git",
+        "metadataType": "JavaVMInstallationMetadata"
+      }
+    }
+  ],
+  "distro": {
+    "name": "ubuntu",
+    "version": "26.04",
+    "idLike": [
+      "debian"
+    ]
+  },
+  "descriptor": {
+    "name": "grype",
+    "version": "0.122.1"
+  }
+}

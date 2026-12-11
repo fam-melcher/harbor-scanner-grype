@@ -50,7 +50,7 @@ Dependency direction: `api -> job, grype, harbor`; `grype -> harbor`;
 |---|---|
 | `id` | `vulnerability.id`; if not `CVE-*` and `PreferCVE`, first `relatedVulnerabilities[].id` that starts with `CVE-` (original kept in `vendor_attributes.grype_id`) |
 | `package`, `version` | `artifact.name`, `artifact.version` |
-| `fix_version` | `vulnerability.fix.versions[0]` or empty |
+| `fix_version` | first non-empty `matchDetails[].fix.suggestedVersion`, else `vulnerability.fix.versions[0]`, else empty |
 | `severity` | `vulnerability.severity`, case-insensitive, 1:1 to Harbor's Critical/High/Medium/Low/Negligible/Unknown |
 | `description` | `vulnerability.description` |
 | `links` | `dataSource`, then `urls`, then related vulnerabilities' `dataSource`+`urls`; deduplicated, order kept |

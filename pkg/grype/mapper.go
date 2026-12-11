@@ -403,9 +403,10 @@ func cvssSourceKey(source string) string {
 }
 
 // suggestedFixVersion returns the first non-empty suggestedVersion across the
-// match details: Grype computes it with its own comparator as the smallest fix
-// above the installed version. Without one it falls back to the first
-// fix.versions entry.
+// match details: the smallest fix above the installed version, as reported by
+// Grype (v0.89 and later). Without one it falls back to the first fix.versions
+// entry, which for a list spanning several release lines is the oldest line's
+// fix.
 func suggestedFixVersion(details []MatchDetails, versions []string) string {
 	for _, d := range details {
 		if d.Fix != nil && d.Fix.SuggestedVersion != "" {
