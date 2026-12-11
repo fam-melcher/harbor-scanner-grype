@@ -46,8 +46,8 @@ const (
 
 // Map translates doc into a ScanReport for artifact. Rules (see
 // docs/ARCHITECTURE.md, "Mapping"):
-//   - one item per (id, package, version); duplicates are merged, links
-//     unioned, first layer kept
+//   - one item per (id, package, version); duplicates are merged (see
+//     below)
 //   - severity mapped 1:1 (Critical/High/Medium/Low/Negligible/Unknown)
 //   - fix_version = Grype's suggestedVersion (the smallest fix above the
 //     installed version), else the first fix.versions entry, else empty
@@ -55,7 +55,8 @@ const (
 //   - description from the vulnerability (unless it is an advisory relating
 //     several CVEs and the item is reported as one of them), else from the
 //     related one with the reported id, else, for a non-CVE id, from the
-//     related one when all share one id, else empty
+//     related one when all share one id, else, for an unscored CVE, from
+//     the advisory cveAdvisory picks, else empty
 //   - preferred_cvss from the first CVSS 3.x and first CVSS 2.x entry of one
 //     record, see cvssRecord
 //   - vendor_attributes["CVSS"] in Trivy's shape, which Harbor's portal
@@ -289,7 +290,8 @@ func layerFrom(locations []Location) *harbor.Layer {
 // over none, then the higher base score), preferred_cvss and the CVSS
 // attribute together; the higher severity wins too, so a Harbor policy on
 // severity does not depend on match order. An empty description, CWE list
-// or layer is filled. Everything else stays with the first match.
+// or layer is filled. Fills take the first non-empty value in
+// match order; everything else stays with the first match.
 func fillFromDuplicate(item *harbor.VulnerabilityItem, dup harbor.VulnerabilityItem) {
 	if better(dup, *item) {
 		item.PreferredCVSS = dup.PreferredCVSS
@@ -396,13 +398,14 @@ func effectiveDescription(match Match, id string) string {
 	return ""
 }
 
-// cveAdvisory returns the advisory (GHSA, ALAS, ...) that supplies both the
-// score and the text of a CVE match with neither: only when the match is the
+// cveAdvisory returns the advisory (GHSA, ALAS, ...) that supplies the score
+// and, failing a same-id text, the description of a CVE match with neither: only when the match is the
 // reported CVE itself, neither it nor a related record with its id has a
 // score, and no other CVE is related (an advisory may then describe several
 // CVEs). Among the related records that are not CVEs, the best shown score
 // wins (see shownBetter), the first on a tie; without scores, the first with
-// text. Score and text always come from this one record.
+// text. The score comes from this record; the text too, unless a related
+// record with the reported id has text (it describes the same CVE).
 func cveAdvisory(match Match, id string) *VulnerabilityMetadata {
 	own := match.Vulnerability.VulnerabilityMetadata
 	if own.ID != id || !strings.HasPrefix(id, "CVE-") || hasScore(own.Cvss) {
@@ -463,8 +466,10 @@ func cvssRecord(match Match, id string) VulnerabilityMetadata {
 	}
 	switch {
 	case byID != nil && (hasScore(byID.Cvss) || !hasScore(own.Cvss) || relatedCVEs(match) > 1):
-		// An advisory relating several CVEs scores none of them alone, so an
-		// unscored record with the reported id stays unscored.
+		// The record with the reported id is that CVE's own data, so it wins
+		// over advisories even with only a 2.x score. An advisory relating
+		// several CVEs scores none of them alone, so an unscored record with
+		// the reported id stays unscored.
 		return *byID
 	case byID == nil && best != nil && !strings.HasPrefix(id, "CVE-") &&
 		(!hasScore(own.Cvss) || (relatedCVEs(match) == 1 && maxV3(best.Cvss) >= 0)):
@@ -603,8 +608,15 @@ const AttrCVSS = "CVSS"
 // came from, for sources Grype leaves empty.
 func trivyCVSS(cvss []Cvss, namespace string) map[string]map[string]any {
 	out := map[string]map[string]any{}
+	sourced := map[string]bool{}
 	for _, c := range sourcedFirst(cvss) {
 		key := cvssSourceKey(c.Source, namespace)
+		if strings.TrimSpace(c.Source) != "" {
+			sourced[key] = true
+		} else if sourced[key] {
+			// A key held by a sourced entry never takes an unsourced score.
+			continue
+		}
 		e := out[key]
 		if e == nil {
 			e = map[string]any{}

@@ -644,7 +644,7 @@ func TestMapMultiCVEAdvisoryShowsOnlyItsCVE(t *testing.T) {
 		Artifact:               Package{Name: "nettle", Version: "3.4.1"},
 	}}}
 	it := findItem(t, mustMap(t, newTestMapper(), doc), "CVE-2021-3580")
-	if it.PreferredCVSS == nil || *it.PreferredCVSS.ScoreV3 != 7.5 {
+	if it.PreferredCVSS == nil || it.PreferredCVSS.ScoreV3 == nil || *it.PreferredCVSS.ScoreV3 != 7.5 {
 		t.Errorf("preferred_cvss = %+v, want 7.5", it.PreferredCVSS)
 	}
 	m, _ := it.VendorAttributes[AttrCVSS].(map[string]map[string]any)
@@ -864,8 +864,8 @@ func TestMapDuplicateHigherScoreWins(t *testing.T) {
 	a, b := mk("nvd:cpe", 7.5), mk("github:language:go", 9.8)
 	for _, ms := range [][]Match{{a, b}, {b, a}} {
 		it := mustMap(t, newTestMapper(), &Document{Matches: ms}).Vulnerabilities[0]
-		if *it.PreferredCVSS.ScoreV3 != 9.8 {
-			t.Errorf("preferred_cvss = %v, want 9.8", *it.PreferredCVSS.ScoreV3)
+		if p := it.PreferredCVSS; p == nil || p.ScoreV3 == nil || *p.ScoreV3 != 9.8 {
+			t.Errorf("preferred_cvss = %+v, want 9.8", p)
 		}
 		if c, _ := it.VendorAttributes[AttrCVSS].(map[string]map[string]any); len(c) != 1 || c["s@github:language:go"]["V3Score"] != 9.8 {
 			t.Errorf("CVSS = %v, want only the 9.8 source", it.VendorAttributes[AttrCVSS])
@@ -899,7 +899,7 @@ func TestMapPreferredCVSSMatchesAttribute(t *testing.T) {
 		Artifact: Package{Name: "p", Version: "1"},
 	}}}
 	it := mustMap(t, newTestMapper(), doc).Vulnerabilities[0]
-	if *it.PreferredCVSS.ScoreV3 != 9.8 || it.PreferredCVSS.VectorV3 != "CVSS:3.1/B" {
+	if p := it.PreferredCVSS; p == nil || p.ScoreV3 == nil || *p.ScoreV3 != 9.8 || p.VectorV3 != "CVSS:3.1/B" {
 		t.Errorf("preferred_cvss = %+v, want the nvd 9.8 entry", it.PreferredCVSS)
 	}
 	if c, _ := it.VendorAttributes[AttrCVSS].(map[string]map[string]any); c["nvd"]["V3Score"] != 9.8 {
@@ -1055,7 +1055,8 @@ func TestMapUnscoredCVEAdvisoryIsOneRecord(t *testing.T) {
 		"highest of two advisories": {"nvd:cpe", []VulnerabilityMetadata{ghsa("GHSA-1", "one", 5.0), ghsa("GHSA-2", "two", 9.8)}, "two", 9.8},
 		"scored same-id record wins": {"debian:distro:debian:12", []VulnerabilityMetadata{{ID: "CVE-2026-0100", Namespace: "nvd:cpe", Description: "nvd text",
 			Cvss: []Cvss{{Source: "nvd@nist.gov", Version: "3.1", Vector: "CVSS:3.1/N", Metrics: CvssMetrics{BaseScore: 5.0}}}}, ghsa("GHSA-1", "ghsa text", 9.8)}, "nvd text", 5.0},
-		"unscored same-id record": {"debian:distro:debian:12", []VulnerabilityMetadata{{ID: "CVE-2026-0100", Namespace: "nvd:cpe"}, ghsa("GHSA-1", "ghsa text", 7.5)}, "ghsa text", 7.5},
+		"same-id text, advisory score": {"debian:distro:debian:12", []VulnerabilityMetadata{{ID: "CVE-2026-0100", Namespace: "nvd:cpe", Description: "nvd text"}, ghsa("GHSA-1", "ghsa text", 7.5)}, "nvd text", 7.5},
+		"unscored same-id record":      {"debian:distro:debian:12", []VulnerabilityMetadata{{ID: "CVE-2026-0100", Namespace: "nvd:cpe"}, ghsa("GHSA-1", "ghsa text", 7.5)}, "ghsa text", 7.5},
 	} {
 		doc := &Document{Matches: []Match{{
 			Vulnerability:          Vulnerability{VulnerabilityMetadata: VulnerabilityMetadata{ID: "CVE-2026-0100", Namespace: tc.ns, Severity: "High"}},
@@ -1066,5 +1067,16 @@ func TestMapUnscoredCVEAdvisoryIsOneRecord(t *testing.T) {
 		if p := it.PreferredCVSS; p == nil || p.ScoreV3 == nil || *p.ScoreV3 != tc.v || it.Description != tc.text {
 			t.Errorf("%s: got %+v / %q, want %v / %q", name, it.PreferredCVSS, it.Description, tc.v, tc.text)
 		}
+	}
+}
+
+// An unsourced entry never fills a slot of a key a sourced entry holds.
+func TestTrivyCVSSUnsourcedNeverJoinsSourcedKey(t *testing.T) {
+	got := trivyCVSS([]Cvss{
+		{Source: "nvd@nist.gov", Version: "2.0", Vector: "AV:N/AC:L", Metrics: CvssMetrics{BaseScore: 5.0}},
+		{Version: "3.1", Vector: "CVSS:3.1/UNSOURCED", Metrics: CvssMetrics{BaseScore: 9.8}},
+	}, "nvd:cpe")
+	if got != nil {
+		t.Errorf("got %v, want nil: nvd has no 3.x score of its own", got)
 	}
 }
