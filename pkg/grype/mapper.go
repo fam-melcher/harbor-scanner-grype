@@ -288,8 +288,8 @@ func layerFrom(locations []Location) *harbor.Layer {
 // the duplicate replaces the item's when it ranks higher (3.x over 2.x only
 // over none, then the higher base score), preferred_cvss and the CVSS
 // attribute together; the higher severity wins too, so a Harbor policy on
-// severity does not depend on match order. An empty description or CWE list
-// is filled. Everything else stays with the first match.
+// severity does not depend on match order. An empty description, CWE list
+// or layer is filled. Everything else stays with the first match.
 func fillFromDuplicate(item *harbor.VulnerabilityItem, dup harbor.VulnerabilityItem) {
 	if better(dup, *item) {
 		item.PreferredCVSS = dup.PreferredCVSS
@@ -307,6 +307,9 @@ func fillFromDuplicate(item *harbor.VulnerabilityItem, dup harbor.VulnerabilityI
 	}
 	if len(item.CweIDs) == 0 {
 		item.CweIDs = dup.CweIDs
+	}
+	if item.Layer == nil {
+		item.Layer = dup.Layer
 	}
 }
 
@@ -387,6 +390,14 @@ func effectiveDescription(match Match, id string) string {
 			return d
 		}
 	}
+	if own.ID == id && strings.HasPrefix(id, "CVE-") {
+		// A CVE without text takes the text of an advisory related to it.
+		for _, r := range rel {
+			if d := strings.TrimSpace(r.Description); d != "" && !strings.HasPrefix(r.ID, "CVE-") {
+				return d
+			}
+		}
+	}
 	return ""
 }
 
@@ -411,7 +422,7 @@ func cvssRecord(match Match, id string) VulnerabilityMetadata {
 	if maxV3(own.Cvss) >= 0 && (own.ID == id || relatedCVEs(match) <= 1) {
 		return own
 	}
-	var byID, best *VulnerabilityMetadata
+	var byID, best, adv *VulnerabilityMetadata
 	for i := range match.RelatedVulnerabilities {
 		r := &match.RelatedVulnerabilities[i]
 		switch {
@@ -422,12 +433,19 @@ func cvssRecord(match Match, id string) VulnerabilityMetadata {
 		case hasScore(r.Cvss) && (best == nil || shownBetter(r.Cvss, best.Cvss)):
 			best = r
 		}
+		if r.ID != id && !strings.HasPrefix(r.ID, "CVE-") && hasScore(r.Cvss) && (adv == nil || shownBetter(r.Cvss, adv.Cvss)) {
+			adv = r
+		}
 	}
 	switch {
 	case byID != nil && (hasScore(byID.Cvss) || !hasScore(own.Cvss) || relatedCVEs(match) > 1):
 		// An advisory relating several CVEs scores none of them alone, so an
 		// unscored record with the reported id stays unscored.
 		return *byID
+	case byID == nil && adv != nil && own.ID == id && strings.HasPrefix(id, "CVE-") && !hasScore(own.Cvss):
+		// An unscored CVE takes the best score of an advisory (GHSA, ALAS, ...)
+		// Grype relates to it, as such an advisory covers the CVE it reports.
+		return *adv
 	case byID == nil && best != nil && !strings.HasPrefix(id, "CVE-") &&
 		(!hasScore(own.Cvss) || (relatedCVEs(match) == 1 && maxV3(best.Cvss) >= 0)):
 		return *best

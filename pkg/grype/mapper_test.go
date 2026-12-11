@@ -977,3 +977,45 @@ func TestMapUnscoredAdvisoryTakesRelated2xScore(t *testing.T) {
 		t.Errorf("preferred_cvss = %+v, want the 3.x 4.0 over the 2.x-only 9.0", it.PreferredCVSS)
 	}
 }
+
+// A CVE match without score or text takes both from an advisory Grype relates
+// to it; a related other CVE never supplies them.
+func TestMapUnscoredCVETakesRelatedAdvisory(t *testing.T) {
+	match := func(rel ...VulnerabilityMetadata) *Document {
+		return &Document{Matches: []Match{{
+			Vulnerability:          Vulnerability{VulnerabilityMetadata: VulnerabilityMetadata{ID: "CVE-2026-0100", Namespace: "nvd:cpe", Severity: "High"}},
+			RelatedVulnerabilities: rel,
+			Artifact:               Package{Name: "p", Version: "1"},
+		}}}
+	}
+	ghsa := VulnerabilityMetadata{ID: "GHSA-aaaa-bbbb-cccc", Namespace: "github:language:java", Description: "ghsa text",
+		Cvss: []Cvss{{Version: "3.1", Vector: "CVSS:3.1/AV:N", Metrics: CvssMetrics{BaseScore: 7.5}}}}
+	it := mustMap(t, newTestMapper(), match(ghsa)).Vulnerabilities[0]
+	if p := it.PreferredCVSS; p == nil || p.ScoreV3 == nil || *p.ScoreV3 != 7.5 || it.Description != "ghsa text" {
+		t.Errorf("got preferred_cvss %+v, description %q; want the GHSA's 7.5 and text", it.PreferredCVSS, it.Description)
+	}
+	if c, _ := it.VendorAttributes[AttrCVSS].(map[string]map[string]any); c["ghsa"]["V3Score"] != 7.5 {
+		t.Errorf("CVSS = %v, want the ghsa key", it.VendorAttributes[AttrCVSS])
+	}
+	other := VulnerabilityMetadata{ID: "CVE-2026-0200", Description: "other text",
+		Cvss: []Cvss{{Source: "nvd@nist.gov", Version: "3.1", Vector: "CVSS:3.1/X", Metrics: CvssMetrics{BaseScore: 9.8}}}}
+	it = mustMap(t, newTestMapper(), match(other)).Vulnerabilities[0]
+	if it.PreferredCVSS != nil || it.Description != "" {
+		t.Errorf("another CVE leaked: preferred_cvss %+v, description %q", it.PreferredCVSS, it.Description)
+	}
+}
+
+// A duplicate fills an empty layer, in either order.
+func TestMapDuplicateFillsLayer(t *testing.T) {
+	a := Match{Vulnerability: Vulnerability{VulnerabilityMetadata: VulnerabilityMetadata{ID: "CVE-2026-0001", Namespace: "nvd:cpe", Severity: "High"}},
+		Artifact: Package{Name: "p", Version: "1"}}
+	b := a
+	b.Vulnerability.Namespace = "github:language:java"
+	b.Artifact.Locations = []Location{{LayerID: "sha256:abc"}}
+	for _, ms := range [][]Match{{a, b}, {b, a}} {
+		it := mustMap(t, newTestMapper(), &Document{Matches: ms}).Vulnerabilities[0]
+		if it.Layer == nil || it.Layer.Digest != "sha256:abc" {
+			t.Errorf("layer = %+v, want sha256:abc in either order", it.Layer)
+		}
+	}
+}
