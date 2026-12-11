@@ -401,7 +401,9 @@ func effectiveDescription(match Match, id string) string {
 // CVEs). Among the related records that are not CVEs, the best shown score
 // wins (see shownBetter), the first on a tie; without scores, the first with
 // text. The score comes from this record; the text too, unless a related
-// record with the reported id has text (it describes the same CVE).
+// record with the reported id has text (it describes the same CVE). Text is
+// never taken from another advisory than the one chosen here, even when the
+// chosen one has none, so score and text stay one record's.
 func cveAdvisory(match Match, id string) *VulnerabilityMetadata {
 	own := match.Vulnerability.VulnerabilityMetadata
 	if own.ID != id || !strings.HasPrefix(id, "CVE-") || hasScore(own.Cvss) {
