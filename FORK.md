@@ -101,6 +101,13 @@ next line's fix. `suggestedVersion` needs Grype v0.89 or later; with an older bi
 (`SCANNER_GRYPE_PATH`) the first `fix.versions` entry is reported again. v0.5.3 adds a test on real
 Grype v0.122.1 output.
 
+Changes in v0.5.4: when duplicates merge, a later match with a better fix source supplies the fix.
+With CPE matching on (`GRYPE_MATCH_JAVA_USING_CPES=true`), Grype reports an NVD match without a fix
+next to the GHSA match with one; when the NVD match came first, the item showed no fix. Seen in
+Harbor on `jenkins/jenkins:2.440-jdk17` (script-security CVE-2026-57280/57281, structs
+CVE-2024-39458). With Grype's default matching, 394 merges over 13 real images all carried the same
+fix, so nothing changes there.
+
 Known limit: CVSS v4-only findings (e.g. CVE-2026-4738) show no score. Harbor 2.15.4's report model
 (`preferred_cvss`) and portal only know CVSS v3 and v2, and v4 is deliberately not put into v3 fields.
 
