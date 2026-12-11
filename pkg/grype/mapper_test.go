@@ -872,3 +872,17 @@ func TestMapDuplicateHigherScoreWins(t *testing.T) {
 		}
 	}
 }
+
+// Equal scores from different sources resolve the same way in either order.
+func TestMapDuplicateEqualScoreIsOrderIndependent(t *testing.T) {
+	mk := func(ns, vec string) Match {
+		return Match{Vulnerability: Vulnerability{VulnerabilityMetadata: VulnerabilityMetadata{ID: "CVE-2026-0009", Namespace: ns, Severity: "High",
+			Cvss: []Cvss{{Version: "3.1", Vector: vec, Metrics: CvssMetrics{BaseScore: 7.5}}}}}, Artifact: Package{Name: "p", Version: "1"}}
+	}
+	a, b := mk("nvd:cpe", "CVSS:3.1/AV:N"), mk("github:language:go", "CVSS:3.1/AV:L")
+	x := mustMap(t, newTestMapper(), &Document{Matches: []Match{a, b}}).Vulnerabilities[0]
+	y := mustMap(t, newTestMapper(), &Document{Matches: []Match{b, a}}).Vulnerabilities[0]
+	if x.PreferredCVSS.VectorV3 != y.PreferredCVSS.VectorV3 || fmt.Sprint(x.VendorAttributes[AttrCVSS]) != fmt.Sprint(y.VendorAttributes[AttrCVSS]) {
+		t.Errorf("order changes the result: %+v %v vs %+v %v", x.PreferredCVSS, x.VendorAttributes[AttrCVSS], y.PreferredCVSS, y.VendorAttributes[AttrCVSS])
+	}
+}

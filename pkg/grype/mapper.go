@@ -289,7 +289,7 @@ func layerFrom(locations []Location) *harbor.Layer {
 // attribute together, and an empty description or CWE list is filled.
 // Everything else stays with the first match.
 func fillFromDuplicate(item *harbor.VulnerabilityItem, dup harbor.VulnerabilityItem) {
-	if better(dup.PreferredCVSS, item.PreferredCVSS) {
+	if better(dup, *item) {
 		item.PreferredCVSS = dup.PreferredCVSS
 		if c, ok := dup.VendorAttributes[AttrCVSS]; ok {
 			item.VendorAttributes[AttrCVSS] = c
@@ -305,22 +305,43 @@ func fillFromDuplicate(item *harbor.VulnerabilityItem, dup harbor.VulnerabilityI
 	}
 }
 
-// better reports whether a ranks above b: by scoreRank, then by the higher
-// 3.x (or, without one, 2.x) base score, so the result does not depend on the
-// order of Grype's matches.
-func better(a, b *harbor.CVSSDetails) bool {
-	if ra, rb := scoreRank(a), scoreRank(b); ra != rb {
+// better reports whether item a's score ranks above item b's: by scoreRank,
+// then the higher 3.x, then the higher 2.x base score, and on a full tie by
+// the smaller vector and CVSS source keys, so the result does not depend on
+// the order of Grype's matches.
+func better(a, b harbor.VulnerabilityItem) bool {
+	if ra, rb := scoreRank(a.PreferredCVSS), scoreRank(b.PreferredCVSS); ra != rb || ra == 0 {
 		return ra > rb
 	}
-	switch {
-	case a == nil:
-		return false
-	case a.ScoreV3 != nil:
-		return *a.ScoreV3 > *b.ScoreV3
-	case a.ScoreV2 != nil:
-		return *a.ScoreV2 > *b.ScoreV2
+	pa, pb := a.PreferredCVSS, b.PreferredCVSS
+	for _, s := range [][2]*float64{{pa.ScoreV3, pb.ScoreV3}, {pa.ScoreV2, pb.ScoreV2}} {
+		va, vb := -1.0, -1.0
+		if s[0] != nil {
+			va = *s[0]
+		}
+		if s[1] != nil {
+			vb = *s[1]
+		}
+		if va != vb {
+			return va > vb
+		}
 	}
-	return false
+	return tieKey(a) < tieKey(b)
+}
+
+// tieKey orders items with equal scores: their vectors, then their CVSS
+// source keys.
+func tieKey(it harbor.VulnerabilityItem) string {
+	keys := []string{it.PreferredCVSS.VectorV3, it.PreferredCVSS.VectorV2}
+	if c, ok := it.VendorAttributes[AttrCVSS].(map[string]map[string]any); ok {
+		src := make([]string, 0, len(c))
+		for k := range c {
+			src = append(src, k)
+		}
+		sort.Strings(src)
+		keys = append(keys, src...)
+	}
+	return strings.Join(keys, "\x00")
 }
 
 // scoreRank orders preferred_cvss values: 2 with a 3.x score, 1 with only a
