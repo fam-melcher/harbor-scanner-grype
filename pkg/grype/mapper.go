@@ -44,9 +44,13 @@ const (
 // Map translates doc into a ScanReport for artifact. Rules (see
 // docs/ARCHITECTURE.md, "Mapping"):
 //   - one item per (id, package, version); duplicates are merged, links
-//     unioned, first layer kept
+//     unioned, first layer kept; a later duplicate with a better fix source
+//     (suggestion, then fix.versions, then none) supplies fix_version and
+//     the fix_state, matcher, namespace and grype_id attributes (on a tie
+//     the earlier match keeps them)
 //   - severity mapped 1:1 (Critical/High/Medium/Low/Negligible/Unknown)
-//   - fix_version = first fix.versions entry, empty otherwise
+//   - fix_version = first non-empty matchDetails[].fix.suggestedVersion,
+//     else first fix.versions entry, else empty
 //   - links = dataSource first, then urls, deduplicated, in order
 //   - preferred_cvss from the first CVSS 3.x and first CVSS 2.x entry
 //   - cwe_ids from cwes
@@ -55,15 +59,30 @@ const (
 func (m *Mapper) Map(doc *Document, artifact harbor.Artifact) *harbor.ScanReport {
 	items := make([]harbor.VulnerabilityItem, 0, len(doc.Matches))
 	index := make(map[itemKey]int, len(doc.Matches))
+	rank := make([]int, 0, len(doc.Matches)) // per item: fixRank of its fix
 	for _, match := range doc.Matches {
 		id := pickID(match, m.Options.PreferCVE)
 		key := itemKey{ID: id, Pkg: match.Artifact.Name, Version: match.Artifact.Version}
 		if i, ok := index[key]; ok {
 			items[i].Links = unionLinks(items[i].Links, matchLinks(match))
+			if r := fixRank(match); r > rank[i] {
+				// A duplicate with a better fix source supplies the fix and
+				// the attributes describing where it came from.
+				w := newItem(match, id)
+				items[i].FixVersion, rank[i] = w.FixVersion, r
+				for _, k := range []string{AttrFixState, AttrMatcher, AttrNamespace, AttrGrypeID} {
+					if v, ok := w.VendorAttributes[k]; ok {
+						items[i].VendorAttributes[k] = v
+					} else {
+						delete(items[i].VendorAttributes, k)
+					}
+				}
+			}
 			continue
 		}
 		index[key] = len(items)
 		items = append(items, newItem(match, id))
+		rank = append(rank, fixRank(match))
 	}
 	sort.Slice(items, func(i, j int) bool {
 		if items[i].Severity.Rank() != items[j].Severity.Rank() {
@@ -137,7 +156,7 @@ func newItem(match Match, id string) harbor.VulnerabilityItem {
 		ID:               id,
 		Pkg:              a.Name,
 		Version:          a.Version,
-		FixVersion:       firstFixVersion(v.Fix.Versions),
+		FixVersion:       fixVersion(match),
 		Severity:         MapSeverity(v.Severity),
 		Description:      v.Description,
 		Links:            matchLinks(match),
@@ -251,9 +270,40 @@ func cweIDs(cwes []CWE) []string {
 	return ids
 }
 
-func firstFixVersion(versions []string) string {
-	if len(versions) > 0 {
-		return versions[0]
+// fixVersion returns the match's first suggestion, else its first
+// fix.versions entry, else empty. The fallback is the previous behaviour, for
+// matches without a suggestion (older Grype, or a version Grype could not
+// compare); for a list spanning several release lines it is the oldest
+// line's fix.
+func fixVersion(match Match) string {
+	if s := firstSuggestion(match.MatchDetails); s != "" {
+		return s
+	}
+	if v := match.Vulnerability.Fix.Versions; len(v) > 0 {
+		return v[0]
 	}
 	return ""
+}
+
+// firstSuggestion returns the first non-empty fix.suggestedVersion across the
+// match details: the smallest fix above the installed version, which Grype
+// computes per match.
+func firstSuggestion(details []MatchDetails) string {
+	for _, d := range details {
+		if d.Fix != nil && d.Fix.SuggestedVersion != "" {
+			return d.Fix.SuggestedVersion
+		}
+	}
+	return ""
+}
+
+// fixRank ranks a match's fix source: 2 suggestion, 1 fix.versions only, 0 none.
+func fixRank(match Match) int {
+	if firstSuggestion(match.MatchDetails) != "" {
+		return 2
+	}
+	if len(match.Vulnerability.Fix.Versions) > 0 {
+		return 1
+	}
+	return 0
 }

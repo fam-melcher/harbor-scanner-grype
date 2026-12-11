@@ -198,26 +198,21 @@ func TestScanTimeout(t *testing.T) {
 
 func TestVersion(t *testing.T) {
 	r := NewCLIRunner(CLIOptions{})
-	fe := &fakeExec{stdout: []byte(`{"application":"grype","version":"0.112.0","gitCommit":"abc","supportedDbSchema":6,"db":{"built":"2026-09-06T01:31:12Z"}}`)}
+	fe := &fakeExec{stdout: []byte(`{"application":"grype","version":"0.112.0","gitCommit":"abc","supportedDbSchema":6}`)}
 	r.Exec = fe
-	v, built, err := r.Version(context.Background())
+	v, err := r.Version(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
 	if v != "0.112.0" {
 		t.Errorf("version = %q", v)
 	}
-	if !built.Equal(time.Date(2026, 9, 6, 1, 31, 12, 0, time.UTC)) {
-		t.Errorf("db built = %v", built)
-	}
 	if strings.Join(fe.gotArgs, " ") != "version -o json" {
 		t.Errorf("args = %v", fe.gotArgs)
 	}
-	// missing db section is not an error, just a zero time
-	r.Exec = &fakeExec{stdout: []byte(`{"version":"0.113.0"}`)}
-	v, built, err = r.Version(context.Background())
-	if err != nil || v != "0.113.0" || !built.IsZero() {
-		t.Errorf("got %q %v %v", v, built, err)
+	r.Exec = &fakeExec{stdout: []byte("not json")}
+	if _, err := r.Version(context.Background()); err == nil {
+		t.Error("non-JSON output must be an error")
 	}
 }
 
@@ -233,9 +228,83 @@ func TestOSExecerRealProcess(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "boom") {
 		t.Fatalf("stderr must be part of the error, got %v", err)
 	}
+	out, err = (OSExecer{}).Run(context.Background(), "sh", []string{"-c", `printf '{"valid":false}'; exit 1`}, nil)
+	if err == nil || string(out) != `{"valid":false}` {
+		t.Fatalf("stdout must survive a non-zero exit, got %q, %v", out, err)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
 	if _, err := (OSExecer{}).Run(ctx, "sleep", []string{"5"}, nil); err == nil {
 		t.Fatal("cancelled context must abort the process")
+	}
+}
+
+func TestDBBuilt(t *testing.T) {
+	f := &fakeExec{stdout: []byte(`{"built":"2026-12-04T06:21:49Z","valid":true}`)}
+	r := NewCLIRunner(CLIOptions{})
+	r.Exec = f
+	got, err := r.DBBuilt(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.Equal(time.Date(2026, 12, 4, 6, 21, 49, 0, time.UTC)) {
+		t.Fatalf("built = %v", got)
+	}
+	if strings.Join(f.gotArgs, " ") != "db status -o json" {
+		t.Fatalf("args = %v", f.gotArgs)
+	}
+
+	f.stdout = []byte(`{"built":"","valid":false}`)
+	if _, err := r.DBBuilt(context.Background()); err == nil {
+		t.Fatal("missing DB must be an error")
+	}
+
+	f.stdout = []byte(`{"built":"2026-12-04T06:21:49Z","valid":false}`)
+	if _, err := r.DBBuilt(context.Background()); err == nil {
+		t.Fatal("installed but invalid DB must be an error")
+	}
+}
+
+func TestDBBuiltReadsStatusJSONOnNonZeroExit(t *testing.T) {
+	// Grype exits 1 but prints the reason as JSON on stdout.
+	f := &fakeExec{
+		stdout: []byte(`{"valid":false,"error":"database does not exist"}`),
+		err:    errors.New("run grype: exit status 1: stderr: "),
+	}
+	r := NewCLIRunner(CLIOptions{})
+	r.Exec = f
+	_, err := r.DBBuilt(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "database does not exist") || !strings.Contains(err.Error(), "exit status 1") {
+		t.Fatalf("error must carry Grype's reason and the exit error, got %v", err)
+	}
+
+	// No JSON at all: the exec error (with stderr) is what is reported.
+	f.stdout = nil
+	f.err = errors.New("run grype: exit status 2: stderr: db: permission denied")
+	_, err = r.DBBuilt(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "permission denied") {
+		t.Fatalf("stderr must reach the error, got %v", err)
+	}
+
+	// Garbage on stdout with a clean exit is a decode error.
+	f.stdout, f.err = []byte("garbage"), nil
+	if _, err = r.DBBuilt(context.Background()); err == nil || !strings.Contains(err.Error(), "decode") {
+		t.Fatalf("want decode error, got %v", err)
+	}
+}
+
+func TestDBBuiltIsBoundedByInfoTimeout(t *testing.T) {
+	r := NewCLIRunner(CLIOptions{InfoTimeout: 40 * time.Millisecond, Timeout: time.Hour})
+	r.Exec = &fakeExec{stdout: []byte(`{"valid":true,"built":"2026-12-04T06:21:49Z"}`), delay: 2 * time.Second}
+	start := time.Now()
+	_, err := r.DBBuilt(context.Background())
+	if err == nil || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("want DeadlineExceeded, got %v", err)
+	}
+	if time.Since(start) > time.Second {
+		t.Fatal("InfoTimeout not enforced")
+	}
+	if d := NewCLIRunner(CLIOptions{}).Opts.InfoTimeout; d != 10*time.Second {
+		t.Fatalf("default InfoTimeout = %v, want 10s", d)
 	}
 }

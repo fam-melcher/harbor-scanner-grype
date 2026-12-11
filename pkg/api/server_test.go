@@ -35,8 +35,8 @@ func (f *fakeRunner) Scan(ctx context.Context, req harbor.ScanRequest) (*grype.D
 	return f.doc, f.err
 }
 
-func (f *fakeRunner) Version(ctx context.Context) (string, time.Time, error) {
-	return f.version, time.Time{}, nil
+func (f *fakeRunner) Version(ctx context.Context) (string, error) {
+	return f.version, nil
 }
 
 func fixtureDoc(t *testing.T) *grype.Document {
