@@ -798,8 +798,8 @@ func TestMapDuplicateFillsMissingScore(t *testing.T) {
 			if it.Description != "d" || len(it.CweIDs) != 1 {
 				t.Errorf("description %q, cwe_ids %q must be filled from the duplicate", it.Description, it.CweIDs)
 			}
-			if want := MapSeverity(tc.matches[0].Vulnerability.Severity); it.Severity != want {
-				t.Errorf("severity = %s, want the first match's %s", it.Severity, want)
+			if it.Severity != harbor.SevHigh {
+				t.Errorf("severity = %s, want the higher High in either order", it.Severity)
 			}
 		})
 	}
@@ -904,5 +904,21 @@ func TestMapPreferredCVSSMatchesAttribute(t *testing.T) {
 	}
 	if c, _ := it.VendorAttributes[AttrCVSS].(map[string]map[string]any); c["nvd"]["V3Score"] != 9.8 {
 		t.Errorf("CVSS = %v", it.VendorAttributes[AttrCVSS])
+	}
+}
+
+// Merged duplicates take the higher severity in either order, also when the
+// scores tie, and the report severity follows.
+func TestMapDuplicateHigherSeverityWins(t *testing.T) {
+	mk := func(ns, sev string) Match {
+		return Match{Vulnerability: Vulnerability{VulnerabilityMetadata: VulnerabilityMetadata{ID: "CVE-2026-0009", Namespace: ns, Severity: sev}},
+			Artifact: Package{Name: "p", Version: "1"}}
+	}
+	a, b := mk("nvd:cpe", "Critical"), mk("github:language:java", "Medium")
+	for _, ms := range [][]Match{{a, b}, {b, a}} {
+		rep := mustMap(t, newTestMapper(), &Document{Matches: ms})
+		if len(rep.Vulnerabilities) != 1 || rep.Vulnerabilities[0].Severity != harbor.SevCritical || rep.Severity != harbor.SevCritical {
+			t.Errorf("want one Critical item and a Critical report, got %+v (report %s)", rep.Vulnerabilities, rep.Severity)
+		}
 	}
 }

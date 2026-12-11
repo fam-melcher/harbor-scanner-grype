@@ -69,7 +69,7 @@ asc. Report severity = max item severity, `Unknown` for an empty report.
 
 A later duplicate with a better score (3.x over 2.x only over none, then
 the higher base score) supplies `preferred_cvss` and the `CVSS` attribute,
-and an empty description or `cwe_ids` is filled from it.
+the higher severity wins, and an empty description or `cwe_ids` is filled from it.
 
 ## Metadata
 

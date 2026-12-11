@@ -65,7 +65,8 @@ const (
 //     reported as a CVE, entries naming another CVE are dropped too
 //   - duplicates merge: a later match with a better score (3.x over 2.x over
 //     none, then the higher one) supplies preferred_cvss and the CVSS
-//     attribute and fills an empty description or cwe_ids; one with a better
+//     attribute, the higher severity wins, and an empty description or
+//     cwe_ids is filled; one with a better
 //     fix source supplies the fix
 //   - report.Severity = highest item severity, SevUnknown if no items
 //   - items sorted by severity (desc), then id (asc), then package
@@ -286,8 +287,9 @@ func layerFrom(locations []Location) *harbor.Layer {
 // with only a CVSS 4 score next to a GHSA match with a 3.x one: the score of
 // the duplicate replaces the item's when it ranks higher (3.x over 2.x only
 // over none, then the higher base score), preferred_cvss and the CVSS
-// attribute together, and an empty description or CWE list is filled.
-// Everything else stays with the first match.
+// attribute together; the higher severity wins too, so a Harbor policy on
+// severity does not depend on match order. An empty description or CWE list
+// is filled. Everything else stays with the first match.
 func fillFromDuplicate(item *harbor.VulnerabilityItem, dup harbor.VulnerabilityItem) {
 	if better(dup, *item) {
 		item.PreferredCVSS = dup.PreferredCVSS
@@ -296,6 +298,9 @@ func fillFromDuplicate(item *harbor.VulnerabilityItem, dup harbor.VulnerabilityI
 		} else {
 			delete(item.VendorAttributes, AttrCVSS)
 		}
+	}
+	if dup.Severity.Rank() > item.Severity.Rank() {
+		item.Severity = dup.Severity
 	}
 	if item.Description == "" {
 		item.Description = dup.Description
