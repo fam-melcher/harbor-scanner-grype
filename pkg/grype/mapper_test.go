@@ -276,13 +276,8 @@ func TestMapPicksFixForInstalledBranch(t *testing.T) {
 			VulnerabilityMetadata: VulnerabilityMetadata{ID: "CVE-2026-0001", Severity: "High"},
 			Fix:                   Fix{Versions: []string{"17.0.21.1", "21.0.13.1", "25.0.5.1", "27.0.1.1"}, State: "fixed"},
 		},
-		MatchDetails: []MatchDetails{{
-			Found: map[string]any{
-				"versionConstraint": ">= 12, < 17.0.21.1||>= 18, < 21.0.13.1||>= 22, < 25.0.5.1||>= 26, < 27.0.1.1 (jvm)",
-			},
-			Fix: &FixDetails{SuggestedVersion: "21.0.13.1"},
-		}},
-		Artifact: Package{Name: "openjdk", Version: "21.0.13+9-LTS"},
+		MatchDetails: []MatchDetails{{Fix: &FixDetails{SuggestedVersion: "21.0.13.1"}}},
+		Artifact:     Package{Name: "openjdk", Version: "21.0.13+9-LTS"},
 	}}}
 	rep := mustMap(t, newTestMapper(), doc)
 	if got := findItem(t, rep, "CVE-2026-0001").FixVersion; got != "21.0.13.1" {
@@ -567,6 +562,36 @@ func TestSuggestedFixVersion(t *testing.T) {
 	} {
 		if got := suggestedFixVersion(tc.details, tc.versions); got != tc.want {
 			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+// Cut from a real Grype v0.122.1 scan of eclipse-temurin:21.0.13_9-jre:
+// fix.versions spans several release lines, suggestedVersion names the
+// installed one.
+func TestMapFixVersionFromRealGrype(t *testing.T) {
+	raw, err := os.ReadFile("testdata/grype-multi-branch.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc Document
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	m := newTestMapper()
+	m.Options.StatusFromFix = true // the default; set so the status check does not depend on it
+	rep := mustMap(t, m, &doc)
+	for id, want := range map[string]string{
+		"CVE-2026-114938": "21.0.13.1",
+		"CVE-2026-114939": "21.0.13.1",
+		"CVE-2026-97054":  "1.27.4", // GO-2026-6859, reported under its CVE
+	} {
+		it := findItem(t, rep, id)
+		if it.FixVersion != want {
+			t.Errorf("%s: fix_version = %q, want %q", id, it.FixVersion, want)
+		}
+		if it.Status != "fixed in "+want {
+			t.Errorf("%s: status = %q, want %q", id, it.Status, "fixed in "+want)
 		}
 	}
 }
