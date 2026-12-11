@@ -400,8 +400,9 @@ func effectiveDescription(match Match, id string) string {
 //     one CVE, has a 2.x one;
 //   - else, when the reported id is not a CVE (an ALAS, ELSA or GHSA id) and
 //     the vulnerability has no score, or only a 2.x one while relating a
-//     single CVE, the related one with the highest 3.x score, the first on a
-//     tie;
+//     single CVE, the related one with the best shown score (see
+//     shownBetter: 3.x over 2.x only, then higher), the first on a tie; a
+//     2.x-only related score is taken only when the advisory has no score;
 //   - else the vulnerability itself.
 //
 // So a finding reported as a CVE never shows another CVE's score.
@@ -415,10 +416,10 @@ func cvssRecord(match Match, id string) VulnerabilityMetadata {
 		r := &match.RelatedVulnerabilities[i]
 		switch {
 		case r.ID == id:
-			if byID == nil || maxV3(r.Cvss) > maxV3(byID.Cvss) || (!hasScore(byID.Cvss) && hasScore(r.Cvss)) {
+			if byID == nil || shownV3(r.Cvss) > shownV3(byID.Cvss) || (!hasScore(byID.Cvss) && hasScore(r.Cvss)) {
 				byID = r
 			}
-		case maxV3(r.Cvss) >= 0 && (best == nil || maxV3(r.Cvss) > maxV3(best.Cvss)):
+		case hasScore(r.Cvss) && (best == nil || shownBetter(r.Cvss, best.Cvss)):
 			best = r
 		}
 	}
@@ -427,7 +428,8 @@ func cvssRecord(match Match, id string) VulnerabilityMetadata {
 		// An advisory relating several CVEs scores none of them alone, so an
 		// unscored record with the reported id stays unscored.
 		return *byID
-	case byID == nil && best != nil && !strings.HasPrefix(id, "CVE-") && (!hasScore(own.Cvss) || relatedCVEs(match) == 1):
+	case byID == nil && best != nil && !strings.HasPrefix(id, "CVE-") &&
+		(!hasScore(own.Cvss) || (relatedCVEs(match) == 1 && maxV3(best.Cvss) >= 0)):
 		return *best
 	}
 	return own
@@ -442,6 +444,35 @@ func relatedCVEs(match Match) int {
 		}
 	}
 	return len(seen)
+}
+
+// shownBetter reports whether entries a would show a better score than b:
+// 3.x over 2.x only, then the higher 3.x, then the higher 2.x; the first wins
+// a tie.
+func shownBetter(a, b []Cvss) bool {
+	pa, pb := preferredCVSS(a), preferredCVSS(b)
+	if ra, rb := scoreRank(pa), scoreRank(pb); ra != rb {
+		return ra > rb
+	}
+	if pa == nil {
+		return false
+	}
+	for _, s := range [][2]*float64{{pa.ScoreV3, pb.ScoreV3}, {pa.ScoreV2, pb.ScoreV2}} {
+		if s[0] != nil && s[1] != nil && *s[0] != *s[1] {
+			return *s[0] > *s[1]
+		}
+	}
+	return false
+}
+
+// shownV3 returns the 3.x score preferred_cvss would show for these entries,
+// -1 without one; records are compared by it, so the chosen record's shown
+// score is the highest shown score.
+func shownV3(cvss []Cvss) float64 {
+	if d := preferredCVSS(cvss); d != nil && d.ScoreV3 != nil {
+		return *d.ScoreV3
+	}
+	return -1
 }
 
 // maxV3 returns the highest CVSS 3.x base score, -1 without one.

@@ -922,3 +922,58 @@ func TestMapDuplicateHigherSeverityWins(t *testing.T) {
 		}
 	}
 }
+
+// Related records are compared by the 3.x score they would show, so the item
+// shows the highest of those: CVE-2026-0002 shows nvd's 5.0 (its vendor 9.8
+// stays in the CVSS attribute), so CVE-2026-0001's 7.0 wins.
+func TestMapAdvisoryComparesShownScores(t *testing.T) {
+	m := newTestMapper()
+	m.Options.PreferCVE = false
+	c := func(src, vec string, v float64) Cvss {
+		return Cvss{Source: src, Version: "3.1", Vector: vec, Metrics: CvssMetrics{BaseScore: v}}
+	}
+	doc := &Document{Matches: []Match{{
+		Vulnerability: Vulnerability{VulnerabilityMetadata: VulnerabilityMetadata{ID: "ALAS-1", Namespace: "amazon:distro:amazonlinux:2", Severity: "High"}},
+		RelatedVulnerabilities: []VulnerabilityMetadata{
+			{ID: "CVE-2026-0001", Cvss: []Cvss{c("nvd@nist.gov", "A", 7.0)}},
+			{ID: "CVE-2026-0002", Cvss: []Cvss{c("nvd@nist.gov", "B1", 5.0), c("secalert@example.com", "B2", 9.8)}},
+		},
+		Artifact: Package{Name: "p", Version: "1"},
+	}}}
+	it := findItem(t, mustMap(t, m, doc), "ALAS-1")
+	if p := it.PreferredCVSS; p == nil || *p.ScoreV3 != 7.0 || p.VectorV3 != "A" {
+		t.Errorf("preferred_cvss = %+v, want CVE-2026-0001's 7.0", it.PreferredCVSS)
+	}
+}
+
+// An unscored advisory whose related CVE has only a 2.x score shows that
+// score under either PreferCVE setting; with a 3.x score elsewhere, 3.x wins.
+func TestMapUnscoredAdvisoryTakesRelated2xScore(t *testing.T) {
+	v2 := func(v float64) []Cvss {
+		return []Cvss{{Source: "nvd@nist.gov", Version: "2.0", Vector: "AV:N/AC:L/Au:N/C:P/I:N/A:N", Metrics: CvssMetrics{BaseScore: v}}}
+	}
+	doc := func(rel ...VulnerabilityMetadata) *Document {
+		return &Document{Matches: []Match{{
+			Vulnerability:          Vulnerability{VulnerabilityMetadata: VulnerabilityMetadata{ID: "GHSA-aaaa-bbbb-cccc", Namespace: "github:language:java", Severity: "Medium"}},
+			RelatedVulnerabilities: rel,
+			Artifact:               Package{Name: "p", Version: "1"},
+		}}}
+	}
+	for _, prefer := range []bool{false, true} {
+		m := newTestMapper()
+		m.Options.PreferCVE = prefer
+		it := mustMap(t, m, doc(VulnerabilityMetadata{ID: "CVE-2014-0001", Cvss: v2(5.0)})).Vulnerabilities[0]
+		if p := it.PreferredCVSS; p == nil || p.ScoreV2 == nil || *p.ScoreV2 != 5.0 {
+			t.Errorf("PreferCVE=%v: preferred_cvss = %+v, want the related 2.x 5.0", prefer, it.PreferredCVSS)
+		}
+	}
+	m := newTestMapper()
+	m.Options.PreferCVE = false
+	it := mustMap(t, m, doc(
+		VulnerabilityMetadata{ID: "CVE-2014-0001", Cvss: v2(9.0)},
+		VulnerabilityMetadata{ID: "CVE-2014-0002", Cvss: []Cvss{{Source: "nvd@nist.gov", Version: "3.1", Vector: "CVSS:3.1/X", Metrics: CvssMetrics{BaseScore: 4.0}}}},
+	)).Vulnerabilities[0]
+	if p := it.PreferredCVSS; p == nil || p.ScoreV3 == nil || *p.ScoreV3 != 4.0 {
+		t.Errorf("preferred_cvss = %+v, want the 3.x 4.0 over the 2.x-only 9.0", it.PreferredCVSS)
+	}
+}
