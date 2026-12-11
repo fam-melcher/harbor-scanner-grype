@@ -1070,13 +1070,38 @@ func TestMapUnscoredCVEAdvisoryIsOneRecord(t *testing.T) {
 	}
 }
 
-// An unsourced entry never fills a slot of a key a sourced entry holds.
-func TestTrivyCVSSUnsourcedNeverJoinsSourcedKey(t *testing.T) {
-	got := trivyCVSS([]Cvss{
+// An empty-source entry fills only the slot a sourced entry of its key left
+// empty, and preferred_cvss agrees with the attribute.
+func TestTrivyCVSSUnsourcedFillsEmptySlot(t *testing.T) {
+	cvss := []Cvss{
 		{Source: "nvd@nist.gov", Version: "2.0", Vector: "AV:N/AC:L", Metrics: CvssMetrics{BaseScore: 5.0}},
 		{Version: "3.1", Vector: "CVSS:3.1/UNSOURCED", Metrics: CvssMetrics{BaseScore: 9.8}},
-	}, "nvd:cpe")
-	if got != nil {
-		t.Errorf("got %v, want nil: nvd has no 3.x score of its own", got)
+		{Version: "2.0", Vector: "AV:L", Metrics: CvssMetrics{BaseScore: 1.0}},
+	}
+	got := trivyCVSS(cvss, "nvd:cpe")
+	if e := got["nvd"]; e["V3Score"] != 9.8 || e["V2Score"] != 5.0 {
+		t.Errorf("got %v, want nvd with 3.x 9.8 and the sourced 2.x 5.0", got)
+	}
+	if p := preferredCVSS(cvss); p == nil || p.ScoreV3 == nil || *p.ScoreV3 != 9.8 || *p.ScoreV2 != 5.0 {
+		t.Errorf("preferred_cvss = %+v, want 9.8 and 5.0 like the attribute", p)
+	}
+}
+
+// One match supplies the score: the better duplicate's attribute replaces
+// the item's whole, in either order.
+func TestMapDuplicateScoreFromOneMatch(t *testing.T) {
+	mk := func(c ...Cvss) Match {
+		return Match{Vulnerability: Vulnerability{VulnerabilityMetadata: VulnerabilityMetadata{ID: "CVE-2020-2", Namespace: "nvd:cpe", Severity: "High", Cvss: c}},
+			Artifact: Package{Name: "p", Version: "1"}}
+	}
+	a := mk(Cvss{Source: "nvd@nist.gov", Version: "3.1", Vector: "CVSS:3.1/A", Metrics: CvssMetrics{BaseScore: 7.0}},
+		Cvss{Source: "security-advisories@github.com", Version: "3.1", Vector: "CVSS:3.1/G", Metrics: CvssMetrics{BaseScore: 9.0}})
+	b := mk(Cvss{Source: "nvd@nist.gov", Version: "3.1", Vector: "CVSS:3.1/B", Metrics: CvssMetrics{BaseScore: 7.5}})
+	for _, ms := range [][]Match{{a, b}, {b, a}} {
+		it := mustMap(t, newTestMapper(), &Document{Matches: ms}).Vulnerabilities[0]
+		c, _ := it.VendorAttributes[AttrCVSS].(map[string]map[string]any)
+		if p := it.PreferredCVSS; p == nil || p.ScoreV3 == nil || *p.ScoreV3 != 7.5 || len(c) != 1 || c["nvd"]["V3Score"] != 7.5 {
+			t.Errorf("got %+v / %v, want only match b's nvd 7.5", it.PreferredCVSS, c)
+		}
 	}
 }

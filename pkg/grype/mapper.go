@@ -289,7 +289,9 @@ func layerFrom(locations []Location) *harbor.Layer {
 // the duplicate replaces the item's when it ranks higher (3.x over 2.x only
 // over none, then the higher base score), preferred_cvss and the CVSS
 // attribute together; the higher severity wins too, so a Harbor policy on
-// severity does not depend on match order. An empty description, CWE list
+// severity does not depend on match order. Like cvssRecord, one match
+// supplies the score: the better duplicate's attribute replaces the item's
+// whole, sources only the other match lists are not merged in. An empty description, CWE list
 // or layer is filled. Fills take the first non-empty value in
 // match order; everything else stays with the first match.
 func fillFromDuplicate(item *harbor.VulnerabilityItem, dup harbor.VulnerabilityItem) {
@@ -608,15 +610,11 @@ const AttrCVSS = "CVSS"
 // came from, for sources Grype leaves empty.
 func trivyCVSS(cvss []Cvss, namespace string) map[string]map[string]any {
 	out := map[string]map[string]any{}
-	sourced := map[string]bool{}
+	// Entries with a source come first, so an empty-source entry only fills
+	// a slot (3.x or 2.x) the sourced entries of its key left empty, as in
+	// preferredCVSS; the two always agree.
 	for _, c := range sourcedFirst(cvss) {
 		key := cvssSourceKey(c.Source, namespace)
-		if strings.TrimSpace(c.Source) != "" {
-			sourced[key] = true
-		} else if sourced[key] {
-			// A key held by a sourced entry never takes an unsourced score.
-			continue
-		}
 		e := out[key]
 		if e == nil {
 			e = map[string]any{}
