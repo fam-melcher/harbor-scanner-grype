@@ -472,12 +472,12 @@ func TestCVSSSourceKey(t *testing.T) {
 
 func TestTrivyCVSSKeepsDistinctSources(t *testing.T) {
 	got := trivyCVSS([]Cvss{
-		{Source: "3ff69d7a-14f2-4f67-a097-88dee7810d18", Version: "3.1", Vector: "first", Metrics: CvssMetrics{BaseScore: 5}},
-		{Source: "56096609-bc02-44d5-8c89-cc887c27f7bb", Version: "3.1", Vector: "second", Metrics: CvssMetrics{BaseScore: 9}},
+		{Source: "412d305a-227d-44f9-a262-a31ba44f2aea", Version: "3.1", Vector: "first", Metrics: CvssMetrics{BaseScore: 5}},
+		{Source: "00000000-1111-2222-3333-444444444444", Version: "3.1", Vector: "second", Metrics: CvssMetrics{BaseScore: 9}},
 		{Source: "cna@security.example.org", Version: "3.1", Vector: "third", Metrics: CvssMetrics{BaseScore: 7}},
 		{Source: "cna@security.example.net", Version: "3.1", Vector: "fourth", Metrics: CvssMetrics{BaseScore: 6}},
 	}, "nvd:cpe")
-	if len(got) != 4 || got["56096609-bc02-44d5-8c89-cc887c27f7bb"]["V3Score"] != 9.0 || got["cna@security.example.net"]["V3Score"] != 6.0 {
+	if len(got) != 4 || got["00000000-1111-2222-3333-444444444444"]["V3Score"] != 9.0 || got["cna@security.example.net"]["V3Score"] != 6.0 {
 		t.Errorf("every source must keep its score: %v", got)
 	}
 }
@@ -1124,5 +1124,19 @@ func TestMapDuplicateTieComparesAttribute(t *testing.T) {
 	}
 	if got[0] != got[1] {
 		t.Errorf("attribute depends on match order: %s vs %s", got[0], got[1])
+	}
+}
+
+// UUID sources NVD resolves to a CNA get its short name; unknown ones stay
+// whole, so distinct sources never share a key.
+func TestCVSSSourceKeyUUIDs(t *testing.T) {
+	for src, want := range map[string]string{
+		"3ff69d7a-14f2-4f67-a097-88dee7810d18": "glibc",
+		"0B0CA135-0B70-47E7-9F44-1890C2A1C46C": "redhat-sadp",
+		"412d305a-227d-44f9-a262-a31ba44f2aea": "412d305a-227d-44f9-a262-a31ba44f2aea",
+	} {
+		if got := cvssSourceKey(src, "ubuntu:distro:ubuntu:24.04"); got != want {
+			t.Errorf("cvssSourceKey(%q) = %q, want %q", src, got, want)
+		}
 	}
 }

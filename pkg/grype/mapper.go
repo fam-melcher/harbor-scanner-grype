@@ -649,6 +649,17 @@ var knownSources = map[string]string{
 	"cve@mitre.org":                        "mitre",
 	"disclosure@vulncheck.com":             "vulncheck",
 	"help@fluidattacks.com":                "fluidattacks",
+	// CNAs NVD lists by UUID (names from NVD's source API).
+	"0b0ca135-0b70-47e7-9f44-1890c2a1c46c": "redhat-sadp",
+	"3ff69d7a-14f2-4f67-a097-88dee7810d18": "glibc",
+	"36c7be3b-2937-45df-85ea-ca7133ea542c": "herodevs",
+	"309f9ea4-e3e9-4c6c-b79d-e8eb01244f2c": "turansec",
+	"98a521c5-3a3e-4e2b-bc27-002067e0463c": "systemd",
+	"91579145-5d7b-4cc5-b925-a0262ff19630": "bouncycastle",
+	"ce714d77-add3-4f53-aff5-83d477b104bb": "openjs",
+	"56096609-bc02-44d5-8c89-cc887c27f7bb": "gnutls",
+	"f86ef6dc-4d3a-42ad-8f28-e6d5547a5007": "postgresql",
+	"22e2d327-25fe-45d7-9f0c-dcd23b7108df": "seal",
 }
 
 // cvssSourceKey maps a Grype CVSS source to the key shown in Harbor's CVSS3
