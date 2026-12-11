@@ -1019,3 +1019,52 @@ func TestMapDuplicateFillsLayer(t *testing.T) {
 		}
 	}
 }
+
+// With another CVE related too, the advisory may describe several CVEs, so the
+// unscored CVE takes neither its text nor its score.
+func TestMapUnscoredCVEIgnoresMultiCVEAdvisory(t *testing.T) {
+	doc := &Document{Matches: []Match{{
+		Vulnerability: Vulnerability{VulnerabilityMetadata: VulnerabilityMetadata{ID: "CVE-2026-0100", Namespace: "nvd:cpe", Severity: "High"}},
+		RelatedVulnerabilities: []VulnerabilityMetadata{
+			{ID: "ALAS-2026-1", Namespace: "amazon:distro:amazonlinux:2", Description: "Fixes CVE-2026-0100 and CVE-2026-0200.",
+				Cvss: []Cvss{{Source: "nvd@nist.gov", Version: "3.1", Vector: "CVSS:3.1/A", Metrics: CvssMetrics{BaseScore: 9.8}}}},
+			{ID: "CVE-2026-0200", Description: "other text",
+				Cvss: []Cvss{{Source: "nvd@nist.gov", Version: "3.1", Vector: "CVSS:3.1/B", Metrics: CvssMetrics{BaseScore: 5.0}}}},
+		},
+		Artifact: Package{Name: "p", Version: "1"},
+	}}}
+	it := mustMap(t, newTestMapper(), doc).Vulnerabilities[0]
+	if it.Description != "" || it.PreferredCVSS != nil {
+		t.Errorf("got description %q, preferred_cvss %+v; want neither", it.Description, it.PreferredCVSS)
+	}
+}
+
+// Score and text of an unscored CVE come from one advisory: the best scored
+// one, also when an unscored record with the same CVE id is related too.
+func TestMapUnscoredCVEAdvisoryIsOneRecord(t *testing.T) {
+	ghsa := func(id, text string, v float64) VulnerabilityMetadata {
+		return VulnerabilityMetadata{ID: id, Namespace: "github:language:java", Description: text,
+			Cvss: []Cvss{{Version: "3.1", Vector: "CVSS:3.1/" + id, Metrics: CvssMetrics{BaseScore: v}}}}
+	}
+	for name, tc := range map[string]struct {
+		ns   string
+		rel  []VulnerabilityMetadata
+		text string
+		v    float64
+	}{
+		"highest of two advisories": {"nvd:cpe", []VulnerabilityMetadata{ghsa("GHSA-1", "one", 5.0), ghsa("GHSA-2", "two", 9.8)}, "two", 9.8},
+		"scored same-id record wins": {"debian:distro:debian:12", []VulnerabilityMetadata{{ID: "CVE-2026-0100", Namespace: "nvd:cpe", Description: "nvd text",
+			Cvss: []Cvss{{Source: "nvd@nist.gov", Version: "3.1", Vector: "CVSS:3.1/N", Metrics: CvssMetrics{BaseScore: 5.0}}}}, ghsa("GHSA-1", "ghsa text", 9.8)}, "nvd text", 5.0},
+		"unscored same-id record": {"debian:distro:debian:12", []VulnerabilityMetadata{{ID: "CVE-2026-0100", Namespace: "nvd:cpe"}, ghsa("GHSA-1", "ghsa text", 7.5)}, "ghsa text", 7.5},
+	} {
+		doc := &Document{Matches: []Match{{
+			Vulnerability:          Vulnerability{VulnerabilityMetadata: VulnerabilityMetadata{ID: "CVE-2026-0100", Namespace: tc.ns, Severity: "High"}},
+			RelatedVulnerabilities: tc.rel,
+			Artifact:               Package{Name: "p", Version: "1"},
+		}}}
+		it := mustMap(t, newTestMapper(), doc).Vulnerabilities[0]
+		if p := it.PreferredCVSS; p == nil || p.ScoreV3 == nil || *p.ScoreV3 != tc.v || it.Description != tc.text {
+			t.Errorf("%s: got %+v / %q, want %v / %q", name, it.PreferredCVSS, it.Description, tc.v, tc.text)
+		}
+	}
+}

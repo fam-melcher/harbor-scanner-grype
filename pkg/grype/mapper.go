@@ -65,8 +65,8 @@ const (
 //     reported as a CVE, entries naming another CVE are dropped too
 //   - duplicates merge: a later match with a better score (3.x over 2.x over
 //     none, then the higher one) supplies preferred_cvss and the CVSS
-//     attribute, the higher severity wins, and an empty description or
-//     cwe_ids is filled; one with a better
+//     attribute, the higher severity wins, and an empty description,
+//     layer or cwe_ids is filled; one with a better
 //     fix source supplies the fix
 //   - report.Severity = highest item severity, SevUnknown if no items
 //   - items sorted by severity (desc), then id (asc), then package
@@ -390,15 +390,39 @@ func effectiveDescription(match Match, id string) string {
 			return d
 		}
 	}
-	if own.ID == id && strings.HasPrefix(id, "CVE-") {
-		// A CVE without text takes the text of an advisory related to it.
-		for _, r := range rel {
-			if d := strings.TrimSpace(r.Description); d != "" && !strings.HasPrefix(r.ID, "CVE-") {
-				return d
-			}
-		}
+	if a := cveAdvisory(match, id); a != nil {
+		return strings.TrimSpace(a.Description)
 	}
 	return ""
+}
+
+// cveAdvisory returns the advisory (GHSA, ALAS, ...) that supplies both the
+// score and the text of a CVE match with neither: only when the match is the
+// reported CVE itself, neither it nor a related record with its id has a
+// score, and no other CVE is related (an advisory may then describe several
+// CVEs). Among the related records that are not CVEs, the best shown score
+// wins (see shownBetter), the first on a tie; without scores, the first with
+// text. Score and text always come from this one record.
+func cveAdvisory(match Match, id string) *VulnerabilityMetadata {
+	own := match.Vulnerability.VulnerabilityMetadata
+	if own.ID != id || !strings.HasPrefix(id, "CVE-") || hasScore(own.Cvss) {
+		return nil
+	}
+	var adv *VulnerabilityMetadata
+	for i := range match.RelatedVulnerabilities {
+		r := &match.RelatedVulnerabilities[i]
+		if strings.HasPrefix(r.ID, "CVE-") {
+			if r.ID != id || hasScore(r.Cvss) {
+				return nil
+			}
+			continue
+		}
+		if adv == nil || shownBetter(r.Cvss, adv.Cvss) ||
+			(!hasScore(adv.Cvss) && !hasScore(r.Cvss) && strings.TrimSpace(adv.Description) == "" && strings.TrimSpace(r.Description) != "") {
+			adv = r
+		}
+	}
+	return adv
 }
 
 // cvssRecord returns the record whose CVSS the item reports:
@@ -422,7 +446,10 @@ func cvssRecord(match Match, id string) VulnerabilityMetadata {
 	if maxV3(own.Cvss) >= 0 && (own.ID == id || relatedCVEs(match) <= 1) {
 		return own
 	}
-	var byID, best, adv *VulnerabilityMetadata
+	if a := cveAdvisory(match, id); a != nil && hasScore(a.Cvss) {
+		return *a
+	}
+	var byID, best *VulnerabilityMetadata
 	for i := range match.RelatedVulnerabilities {
 		r := &match.RelatedVulnerabilities[i]
 		switch {
@@ -433,19 +460,12 @@ func cvssRecord(match Match, id string) VulnerabilityMetadata {
 		case hasScore(r.Cvss) && (best == nil || shownBetter(r.Cvss, best.Cvss)):
 			best = r
 		}
-		if r.ID != id && !strings.HasPrefix(r.ID, "CVE-") && hasScore(r.Cvss) && (adv == nil || shownBetter(r.Cvss, adv.Cvss)) {
-			adv = r
-		}
 	}
 	switch {
 	case byID != nil && (hasScore(byID.Cvss) || !hasScore(own.Cvss) || relatedCVEs(match) > 1):
 		// An advisory relating several CVEs scores none of them alone, so an
 		// unscored record with the reported id stays unscored.
 		return *byID
-	case byID == nil && adv != nil && own.ID == id && strings.HasPrefix(id, "CVE-") && !hasScore(own.Cvss):
-		// An unscored CVE takes the best score of an advisory (GHSA, ALAS, ...)
-		// Grype relates to it, as such an advisory covers the CVE it reports.
-		return *adv
 	case byID == nil && best != nil && !strings.HasPrefix(id, "CVE-") &&
 		(!hasScore(own.Cvss) || (relatedCVEs(match) == 1 && maxV3(best.Cvss) >= 0)):
 		return *best
