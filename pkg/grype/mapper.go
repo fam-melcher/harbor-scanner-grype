@@ -459,11 +459,30 @@ func hasScore(cvss []Cvss) bool {
 	return false
 }
 
-// preferredCVSS picks the first CVSS 3.x and first CVSS 2.x score;
+// sourcedFirst returns the entries with a source before those without, each
+// in Grype's order, so preferred_cvss and the CVSS attribute agree and a key
+// derived from the namespace never displaces the source it is named after.
+func sourcedFirst(cvss []Cvss) []Cvss {
+	out := make([]Cvss, 0, len(cvss))
+	for _, c := range cvss {
+		if strings.TrimSpace(c.Source) != "" {
+			out = append(out, c)
+		}
+	}
+	for _, c := range cvss {
+		if strings.TrimSpace(c.Source) == "" {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// preferredCVSS picks the first CVSS 3.x and first CVSS 2.x score, entries
+// with a source first;
 // nil when the match carries none.
 func preferredCVSS(cvss []Cvss) *harbor.CVSSDetails {
 	var d harbor.CVSSDetails
-	for _, c := range cvss {
+	for _, c := range sourcedFirst(cvss) {
 		score := c.Metrics.BaseScore
 		switch {
 		case strings.HasPrefix(c.Version, "3.") && d.ScoreV3 == nil:
@@ -510,20 +529,7 @@ const AttrCVSS = "CVSS"
 // came from, for sources Grype leaves empty.
 func trivyCVSS(cvss []Cvss, namespace string) map[string]map[string]any {
 	out := map[string]map[string]any{}
-	// Entries with a source go first, so a key derived from the namespace
-	// never displaces the score of the source it is named after.
-	ordered := make([]Cvss, 0, len(cvss))
-	for _, c := range cvss {
-		if strings.TrimSpace(c.Source) != "" {
-			ordered = append(ordered, c)
-		}
-	}
-	for _, c := range cvss {
-		if strings.TrimSpace(c.Source) == "" {
-			ordered = append(ordered, c)
-		}
-	}
-	for _, c := range ordered {
+	for _, c := range sourcedFirst(cvss) {
 		key := cvssSourceKey(c.Source, namespace)
 		e := out[key]
 		if e == nil {
@@ -567,7 +573,7 @@ var knownSources = map[string]string{
 
 // cvssSourceKey maps a Grype CVSS source to the key shown in Harbor's CVSS3
 // column: a short name for well-known sources, else the source as Grype
-// reports it (lower-cased), so distinct sources never share a key. Grype
+// reports it (lower-cased), so distinct sources never share a key (compared case-insensitively). Grype
 // leaves the source empty for GitHub advisory and distro scores; those are
 // keyed by the namespace of the record they came from: github:* -> "ghsa",
 // <distro>:distro:* -> the distro, nvd:* -> "nvd", anything else -> "grype".

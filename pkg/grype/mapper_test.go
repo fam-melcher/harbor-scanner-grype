@@ -886,3 +886,23 @@ func TestMapDuplicateEqualScoreIsOrderIndependent(t *testing.T) {
 		t.Errorf("order changes the result: %+v %v vs %+v %v", x.PreferredCVSS, x.VendorAttributes[AttrCVSS], y.PreferredCVSS, y.VendorAttributes[AttrCVSS])
 	}
 }
+
+// Within one record, preferred_cvss and the CVSS attribute take the same
+// entry when an empty-source entry precedes a sourced one.
+func TestMapPreferredCVSSMatchesAttribute(t *testing.T) {
+	doc := &Document{Matches: []Match{{
+		Vulnerability: Vulnerability{VulnerabilityMetadata: VulnerabilityMetadata{ID: "CVE-2026-0001", Namespace: "nvd:cpe", Severity: "High",
+			Cvss: []Cvss{
+				{Version: "3.1", Vector: "CVSS:3.1/A", Metrics: CvssMetrics{BaseScore: 5.0}},
+				{Source: "nvd@nist.gov", Version: "3.1", Vector: "CVSS:3.1/B", Metrics: CvssMetrics{BaseScore: 9.8}},
+			}}},
+		Artifact: Package{Name: "p", Version: "1"},
+	}}}
+	it := mustMap(t, newTestMapper(), doc).Vulnerabilities[0]
+	if *it.PreferredCVSS.ScoreV3 != 9.8 || it.PreferredCVSS.VectorV3 != "CVSS:3.1/B" {
+		t.Errorf("preferred_cvss = %+v, want the nvd 9.8 entry", it.PreferredCVSS)
+	}
+	if c, _ := it.VendorAttributes[AttrCVSS].(map[string]map[string]any); c["nvd"]["V3Score"] != 9.8 {
+		t.Errorf("CVSS = %v", it.VendorAttributes[AttrCVSS])
+	}
+}
