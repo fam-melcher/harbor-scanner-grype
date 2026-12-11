@@ -52,12 +52,12 @@ Dependency direction: `api -> job, grype, harbor`; `grype -> harbor`;
 | `package`, `version` | `artifact.name`, `artifact.version` |
 | `fix_version` | first non-empty `matchDetails[].fix.suggestedVersion`, else `vulnerability.fix.versions[0]`, else empty |
 | `severity` | `vulnerability.severity`, case-insensitive, 1:1 to Harbor's Critical/High/Medium/Low/Negligible/Unknown |
-| `description` | `vulnerability.description` |
+| `description` | `vulnerability.description`, trimmed, unless it is an advisory relating several CVEs and the item is reported as one of them; else the related vulnerability whose id is the reported `id`, else, for an `id` that is not a CVE, the related one when all related records share one id, else empty |
 | `links` | `dataSource`, then `urls`, then related vulnerabilities' `dataSource`+`urls`; deduplicated, order kept |
 | `layer.digest` | `artifact.locations[0].layerID` |
-| `preferred_cvss` | first `cvss[]` with version `3.*` → `score_v3`/`vector_v3`; first with `2.*` → `score_v2`/`vector_v2`; omitted if none |
-| `cwe_ids` | `cwes[].id` |
-| `vendor_attributes` | `purl`, `namespace`, `matcher` (first matchDetails), `fix_state`, `grype_id` |
+| `preferred_cvss` | first `cvss[]` with version `3.*` → `score_v3`/`vector_v3`; first with `2.*` → `score_v2`/`vector_v2`; omitted if none. All from one record: the vulnerability, or a related one when the vulnerability has no score that covers the reported `id` (rules in `cvssRecord`, `pkg/grype/mapper.go`). A finding reported as a CVE never shows another CVE's score |
+| `cwe_ids` | `cwes[].cwe`, empty and repeated IDs dropped; for a finding reported as a CVE, entries whose `cve` names another CVE are dropped |
+| `vendor_attributes` | `purl`, `namespace`, `matcher` (first matchDetails), `fix_state`, `grype_id`, and `CVSS` in Trivy's shape (`{source: {V3Score, V3Vector, V2Score, V2Vector}}`, from the same record as `preferred_cvss`, sources without a 3.x score left out; an entry with a source wins over an empty-source entry that maps to the same key). Key: a short name for well-known sources (`nvd`, `redhat`, `oracle`, `cisa-adp`, …), else the source; an empty source is keyed by the record's namespace: `github:*` → `ghsa`, `<distro>:distro:*` → the distro, `nvd:*` → `nvd`, else `grype` |
 
 Items with equal `(id, package, version)` are merged: links unioned,
 first layer wins. A later duplicate with a better fix source
@@ -66,6 +66,10 @@ first layer wins. A later duplicate with a better fix source
 `grype_id` attributes; everything else, severity included, stays with
 the first match. Items are sorted by severity desc, id asc, package
 asc. Report severity = max item severity, `Unknown` for an empty report.
+
+A later duplicate with a better score (3.x over 2.x only over none, then
+the higher base score) supplies `preferred_cvss` and the `CVSS` attribute,
+and an empty description or `cwe_ids` is filled from it.
 
 ## Metadata
 

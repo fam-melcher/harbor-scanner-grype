@@ -52,10 +52,21 @@ const (
 //   - fix_version = Grype's suggestedVersion (the smallest fix above the
 //     installed version), else the first fix.versions entry, else empty
 //   - links = dataSource first, then urls, deduplicated, in order
-//   - preferred_cvss from the first CVSS 3.x and first CVSS 2.x entry
+//   - description from the vulnerability (unless it is an advisory relating
+//     several CVEs and the item is reported as one of them), else from the
+//     related one with the reported id, else, for a non-CVE id, from the
+//     related one when all share one id, else empty
+//   - preferred_cvss from the first CVSS 3.x and first CVSS 2.x entry of one
+//     record, see cvssRecord
 //   - vendor_attributes["CVSS"] in Trivy's shape, which Harbor's portal
-//     renders in its CVSS3 column
-//   - cwe_ids from cwes, empty IDs dropped
+//     renders in its CVSS3 column; sources Grype leaves empty are keyed by
+//     the record's namespace
+//   - cwe_ids from cwes, empty and repeated IDs dropped; for a finding
+//     reported as a CVE, entries naming another CVE are dropped too
+//   - duplicates merge: a later match with a better score (3.x over 2.x over
+//     none, then the higher one) supplies preferred_cvss and the CVSS
+//     attribute and fills an empty description or cwe_ids; one with a better
+//     fix source supplies the fix
 //   - report.Severity = highest item severity, SevUnknown if no items
 //   - items sorted by severity (desc), then id (asc), then package
 func (m *Mapper) Map(doc *Document, artifact harbor.Artifact) *harbor.ScanReport {
@@ -67,6 +78,7 @@ func (m *Mapper) Map(doc *Document, artifact harbor.Artifact) *harbor.ScanReport
 		key := itemKey{ID: id, Pkg: match.Artifact.Name, Version: match.Artifact.Version}
 		if i, ok := index[key]; ok {
 			items[i].Links = unionLinks(items[i].Links, matchLinks(match))
+			fillFromDuplicate(&items[i], newItem(match, id, m.Options.StatusFromFix))
 			if r := fixRank(match); r > rank[i] {
 				// A duplicate with a better fix source supplies the fix, its
 				// status and the attributes describing where it came from.
@@ -154,7 +166,7 @@ func pickID(match Match, preferCVE bool) string {
 func newItem(match Match, id string, statusFromFix bool) harbor.VulnerabilityItem {
 	v := match.Vulnerability
 	a := match.Artifact
-	cvss := effectiveCVSS(match)
+	scores := cvssRecord(match, id)
 	fixVersion := suggestedFixVersion(match.MatchDetails, v.Fix.Versions)
 	item := harbor.VulnerabilityItem{
 		ID:               id,
@@ -162,12 +174,12 @@ func newItem(match Match, id string, statusFromFix bool) harbor.VulnerabilityIte
 		Version:          a.Version,
 		FixVersion:       fixVersion,
 		Severity:         MapSeverity(v.Severity),
-		Description:      effectiveDescription(match),
+		Description:      effectiveDescription(match, id),
 		Links:            matchLinks(match),
 		Layer:            layerFrom(a.Locations),
-		PreferredCVSS:    preferredCVSS(cvss),
-		CweIDs:           cweIDs(v.CWEs),
-		VendorAttributes: vendorAttributes(v, cvss, a, match.MatchDetails, id),
+		PreferredCVSS:    preferredCVSS(scores.Cvss),
+		CweIDs:           cweIDs(v.CWEs, id),
+		VendorAttributes: vendorAttributes(v, scores, a, match.MatchDetails, id),
 	}
 	if statusFromFix {
 		item.Status = fixStatus(v.Fix.State, fixVersion)
@@ -192,7 +204,7 @@ func fixStatus(state, fixVersion string) string {
 	return "unknown"
 }
 
-func vendorAttributes(v Vulnerability, cvss []Cvss, a Package, details []MatchDetails, id string) map[string]any {
+func vendorAttributes(v Vulnerability, scores VulnerabilityMetadata, a Package, details []MatchDetails, id string) map[string]any {
 	attrs := map[string]any{}
 	if a.PURL != "" {
 		attrs[AttrPURL] = a.PURL
@@ -209,7 +221,7 @@ func vendorAttributes(v Vulnerability, cvss []Cvss, a Package, details []MatchDe
 	if v.ID != "" && v.ID != id {
 		attrs[AttrGrypeID] = v.ID
 	}
-	if c := trivyCVSS(cvss); c != nil {
+	if c := trivyCVSS(scores.Cvss, scores.Namespace); c != nil {
 		attrs[AttrCVSS] = c
 	}
 	return attrs
@@ -269,48 +281,152 @@ func layerFrom(locations []Location) *harbor.Layer {
 	return nil
 }
 
-// effectiveDescription returns the vulnerability's own description, or, when
-// it is empty (distro namespaces such as alpine:distro or ubuntu:distro carry
-// none), the description of a related vulnerability, nvd:cpe first.
-func effectiveDescription(match Match) string {
-	if d := match.Vulnerability.Description; strings.TrimSpace(d) != "" {
-		return d
-	}
-	var other string
-	for _, rel := range match.RelatedVulnerabilities {
-		if strings.TrimSpace(rel.Description) == "" {
-			continue
-		}
-		if rel.Namespace == "nvd:cpe" {
-			return rel.Description
-		}
-		if other == "" {
-			other = rel.Description
+// fillFromDuplicate completes an item from a later match with the same id,
+// package and version. With CPE matching on, Grype can report an NVD match
+// with only a CVSS 4 score next to a GHSA match with a 3.x one: the score of
+// the duplicate replaces the item's when it ranks higher (3.x over 2.x only
+// over none, then the higher base score), preferred_cvss and the CVSS
+// attribute together, and an empty description or CWE list is filled.
+// Everything else stays with the first match.
+func fillFromDuplicate(item *harbor.VulnerabilityItem, dup harbor.VulnerabilityItem) {
+	if better(dup.PreferredCVSS, item.PreferredCVSS) {
+		item.PreferredCVSS = dup.PreferredCVSS
+		if c, ok := dup.VendorAttributes[AttrCVSS]; ok {
+			item.VendorAttributes[AttrCVSS] = c
+		} else {
+			delete(item.VendorAttributes, AttrCVSS)
 		}
 	}
-	return other
+	if item.Description == "" {
+		item.Description = dup.Description
+	}
+	if len(item.CweIDs) == 0 {
+		item.CweIDs = dup.CweIDs
+	}
 }
 
-// effectiveCVSS returns the vulnerability's own CVSS list, or, when it has
-// no 3.x/2.x entry (Ubuntu and other distro namespaces often carry none),
-// the CVSS of the related vulnerabilities, those from the nvd:cpe
-// namespace first.
-func effectiveCVSS(match Match) []Cvss {
-	if hasScore(match.Vulnerability.Cvss) {
-		return match.Vulnerability.Cvss
+// better reports whether a ranks above b: by scoreRank, then by the higher
+// 3.x (or, without one, 2.x) base score, so the result does not depend on the
+// order of Grype's matches.
+func better(a, b *harbor.CVSSDetails) bool {
+	if ra, rb := scoreRank(a), scoreRank(b); ra != rb {
+		return ra > rb
 	}
-	var nvd, other []Cvss
-	for _, rel := range match.RelatedVulnerabilities {
-		if rel.Namespace == "nvd:cpe" {
-			nvd = append(nvd, rel.Cvss...)
-		} else {
-			other = append(other, rel.Cvss...)
+	switch {
+	case a == nil:
+		return false
+	case a.ScoreV3 != nil:
+		return *a.ScoreV3 > *b.ScoreV3
+	case a.ScoreV2 != nil:
+		return *a.ScoreV2 > *b.ScoreV2
+	}
+	return false
+}
+
+// scoreRank orders preferred_cvss values: 2 with a 3.x score, 1 with only a
+// 2.x one, 0 without.
+func scoreRank(d *harbor.CVSSDetails) int {
+	switch {
+	case d == nil:
+		return 0
+	case d.ScoreV3 != nil:
+		return 2
+	case d.ScoreV2 != nil:
+		return 1
+	}
+	return 0
+}
+
+// effectiveDescription returns the vulnerability's own description. When it
+// is empty (distro namespaces such as alpine:distro or ubuntu:distro carry
+// none), it takes a related vulnerability whose ID is the reported id, else,
+// for an id that is not a CVE, the related one when all related records share
+// one ID. Otherwise it stays empty rather than show another CVE's text.
+func effectiveDescription(match Match, id string) string {
+	own := match.Vulnerability.VulnerabilityMetadata
+	// An advisory relating several CVEs describes all of them; a finding
+	// reported as one of them takes that CVE's own text, or none.
+	ownCovers := own.ID == id || relatedCVEs(match) <= 1
+	if d := strings.TrimSpace(own.Description); d != "" && ownCovers {
+		return d
+	}
+	rel := match.RelatedVulnerabilities
+	single := len(rel) > 0
+	for _, r := range rel {
+		single = single && r.ID == rel[0].ID
+	}
+	for _, r := range rel {
+		d := strings.TrimSpace(r.Description)
+		if d != "" && (r.ID == id || (single && !strings.HasPrefix(id, "CVE-"))) {
+			return d
 		}
 	}
-	if related := append(nvd, other...); hasScore(related) {
-		return related
+	return ""
+}
+
+// cvssRecord returns the record whose CVSS the item reports:
+//   - the vulnerability itself when it has a 3.x score and is either the
+//     reported id or relates at most one CVE (a GHSA or GO advisory scores
+//     its single CVE);
+//   - else a related vulnerability whose ID is the reported id (if there are
+//     several, one with a 3.x score, else one with any score), which decides
+//     alone, unless it has no score and the vulnerability, relating at most
+//     one CVE, has a 2.x one;
+//   - else, when the reported id is not a CVE (an ALAS, ELSA or GHSA id) and
+//     the vulnerability has no score, or only a 2.x one while relating a
+//     single CVE, the related one with the highest 3.x score, the first on a
+//     tie;
+//   - else the vulnerability itself.
+//
+// So a finding reported as a CVE never shows another CVE's score.
+func cvssRecord(match Match, id string) VulnerabilityMetadata {
+	own := match.Vulnerability.VulnerabilityMetadata
+	if maxV3(own.Cvss) >= 0 && (own.ID == id || relatedCVEs(match) <= 1) {
+		return own
 	}
-	return match.Vulnerability.Cvss
+	var byID, best *VulnerabilityMetadata
+	for i := range match.RelatedVulnerabilities {
+		r := &match.RelatedVulnerabilities[i]
+		switch {
+		case r.ID == id:
+			if byID == nil || maxV3(r.Cvss) > maxV3(byID.Cvss) || (!hasScore(byID.Cvss) && hasScore(r.Cvss)) {
+				byID = r
+			}
+		case maxV3(r.Cvss) >= 0 && (best == nil || maxV3(r.Cvss) > maxV3(best.Cvss)):
+			best = r
+		}
+	}
+	switch {
+	case byID != nil && (hasScore(byID.Cvss) || !hasScore(own.Cvss) || relatedCVEs(match) > 1):
+		// An advisory relating several CVEs scores none of them alone, so an
+		// unscored record with the reported id stays unscored.
+		return *byID
+	case byID == nil && best != nil && !strings.HasPrefix(id, "CVE-") && (!hasScore(own.Cvss) || relatedCVEs(match) == 1):
+		return *best
+	}
+	return own
+}
+
+// relatedCVEs counts the distinct CVE ids among the related vulnerabilities.
+func relatedCVEs(match Match) int {
+	seen := map[string]bool{}
+	for _, r := range match.RelatedVulnerabilities {
+		if strings.HasPrefix(r.ID, "CVE-") {
+			seen[r.ID] = true
+		}
+	}
+	return len(seen)
+}
+
+// maxV3 returns the highest CVSS 3.x base score, -1 without one.
+func maxV3(cvss []Cvss) float64 {
+	m := -1.0
+	for _, c := range cvss {
+		if strings.HasPrefix(c.Version, "3.") && c.Metrics.BaseScore > m {
+			m = c.Metrics.BaseScore
+		}
+	}
+	return m
 }
 
 func hasScore(cvss []Cvss) bool {
@@ -343,14 +459,20 @@ func preferredCVSS(cvss []Cvss) *harbor.CVSSDetails {
 	return &d
 }
 
-func cweIDs(cwes []CWE) []string {
+func cweIDs(cwes []CWE, id string) []string {
 	ids := make([]string, 0, len(cwes))
 	seen := map[string]bool{}
 	for _, c := range cwes {
-		if c.ID != "" && !seen[c.ID] {
-			seen[c.ID] = true
-			ids = append(ids, c.ID)
+		if c.ID == "" || seen[c.ID] {
+			continue
 		}
+		// An advisory relating several CVEs lists each CVE's CWEs; a finding
+		// reported as one of them keeps only its own.
+		if strings.HasPrefix(id, "CVE-") && strings.HasPrefix(c.CVE, "CVE-") && c.CVE != id {
+			continue
+		}
+		seen[c.ID] = true
+		ids = append(ids, c.ID)
 	}
 	return ids
 }
@@ -361,12 +483,27 @@ func cweIDs(cwes []CWE) []string {
 const AttrCVSS = "CVSS"
 
 // trivyCVSS builds the vendor_attributes["CVSS"] value: one entry per
-// source with the first CVSS 3.x and 2.x metrics it reported. Sources
-// without any score are left out; nil when nothing remains.
-func trivyCVSS(cvss []Cvss) map[string]map[string]any {
+// source with the first CVSS 3.x and 2.x metrics it reported. The portal
+// shows each entry's V3Score, so sources without a 3.x score are left out;
+// nil when nothing remains. namespace is that of the record the scores
+// came from, for sources Grype leaves empty.
+func trivyCVSS(cvss []Cvss, namespace string) map[string]map[string]any {
 	out := map[string]map[string]any{}
+	// Entries with a source go first, so a key derived from the namespace
+	// never displaces the score of the source it is named after.
+	ordered := make([]Cvss, 0, len(cvss))
 	for _, c := range cvss {
-		key := cvssSourceKey(c.Source)
+		if strings.TrimSpace(c.Source) != "" {
+			ordered = append(ordered, c)
+		}
+	}
+	for _, c := range cvss {
+		if strings.TrimSpace(c.Source) == "" {
+			ordered = append(ordered, c)
+		}
+	}
+	for _, c := range ordered {
+		key := cvssSourceKey(c.Source, namespace)
 		e := out[key]
 		if e == nil {
 			e = map[string]any{}
@@ -379,6 +516,11 @@ func trivyCVSS(cvss []Cvss) map[string]map[string]any {
 		}
 		if len(e) > 0 {
 			out[key] = e
+		}
+	}
+	for k, e := range out {
+		if e["V3Score"] == nil {
+			delete(out, k)
 		}
 	}
 	if len(out) == 0 {
@@ -403,18 +545,29 @@ var knownSources = map[string]string{
 }
 
 // cvssSourceKey maps a Grype CVSS source to the key shown in Harbor's CVSS3
-// column: known sources by table ("nvd", "cisa-adp", "redhat", ...), "nvd"
-// for an empty source, else the source as Grype reports it (lower-cased),
-// so distinct sources never share a key.
-func cvssSourceKey(source string) string {
+// column: a short name for well-known sources, else the source as Grype
+// reports it (lower-cased), so distinct sources never share a key. Grype
+// leaves the source empty for GitHub advisory and distro scores; those are
+// keyed by the namespace of the record they came from: github:* -> "ghsa",
+// <distro>:distro:* -> the distro, nvd:* -> "nvd", anything else -> "grype".
+func cvssSourceKey(source, namespace string) string {
 	s := strings.ToLower(strings.TrimSpace(source))
-	if s == "" {
+	if s != "" {
+		if k, ok := knownSources[s]; ok {
+			return k
+		}
+		return s
+	}
+	parts := strings.Split(strings.ToLower(namespace), ":")
+	switch {
+	case parts[0] == "github":
+		return "ghsa"
+	case parts[0] == "nvd":
 		return "nvd"
+	case len(parts) > 1 && parts[1] == "distro" && parts[0] != "":
+		return parts[0]
 	}
-	if k, ok := knownSources[s]; ok {
-		return k
-	}
-	return s
+	return "grype"
 }
 
 // suggestedFixVersion returns the first non-empty suggestedVersion across the

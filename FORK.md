@@ -108,6 +108,15 @@ Harbor on `jenkins/jenkins:2.440-jdk17` (script-security CVE-2026-57280/57281, s
 CVE-2024-39458). With Grype's default matching, 394 merges over 13 real images all carried the same
 fix, so nothing changes there.
 
+Changes in v0.5.5 (the rework of upstream PR #3 after review): a CVSS score Grype reports without a
+source (GitHub advisory and distro scores) is keyed by the namespace of its record (`ghsa`, the
+distro name, `nvd`, else `grype`) instead of `nvd`. A finding without a 3.x score of its own takes
+the CVSS of one record: the related record with the reported CVE, so an advisory relating several
+CVEs (ALAS, ELSA) no longer mixes in other CVEs' scores, description or CWEs. Duplicates merge to
+the better score (3.x over 2.x over none, then the higher one). Over 16 real scans, 1847 CVSS
+attributes, 12 descriptions and 12 CWE lists change; with CPE matching, guava CVE-2026-102554 in
+Jenkins and Keycloak gets its 5.9 score.
+
 Known limit: CVSS v4-only findings (e.g. CVE-2026-4738) show no score. Harbor 2.15.4's report model
 (`preferred_cvss`) and portal only know CVSS v3 and v2, and v4 is deliberately not put into v3 fields.
 

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -182,8 +183,11 @@ func TestMapPrefersCVEOverGHSA(t *testing.T) {
 	if !has("https://github.com/advisories/GHSA-8jgm-h7xq-8rr6") || !has("https://nvd.nist.gov/vuln/detail/CVE-2024-24790") {
 		t.Errorf("links = %v", g.Links)
 	}
-	if g.PreferredCVSS == nil || g.PreferredCVSS.ScoreV3 == nil {
+	if p := g.PreferredCVSS; p == nil || p.ScoreV3 == nil || *p.ScoreV3 != 9.8 || p.VectorV3 != "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H" {
 		t.Errorf("no CVSS on the match itself: preferred_cvss must come from the related CVE, got %+v", g.PreferredCVSS)
+	}
+	if m, _ := g.VendorAttributes[AttrCVSS].(map[string]map[string]any); len(m) != 1 || m["nvd"]["V3Score"] != 9.8 {
+		t.Errorf("CVSS = %v, want only nvd 9.8", g.VendorAttributes[AttrCVSS])
 	}
 }
 
@@ -294,8 +298,10 @@ func TestMapCVSSVendorAttribute(t *testing.T) {
 				{Source: "secalert_us@oracle.com", Version: "3.1", Vector: "CVSS:3.1/AV:N", Metrics: CvssMetrics{BaseScore: 8.1}},
 				{Source: "nvd@nist.gov", Type: "Primary", Version: "3.1", Vector: "CVSS:3.1/AV:L", Metrics: CvssMetrics{BaseScore: 7.0}},
 				{Source: "nvd@nist.gov", Type: "Primary", Version: "2.0", Vector: "AV:N/AC:L", Metrics: CvssMetrics{BaseScore: 5.0}},
-				{Version: "3.0", Vector: "CVSS:3.0/ignored", Metrics: CvssMetrics{BaseScore: 1.0}},
+				{Version: "3.0", Vector: "CVSS:3.0/AV:A", Metrics: CvssMetrics{BaseScore: 6.1}},
+				{Source: "v2only@example.org", Version: "2.0", Vector: "AV:L", Metrics: CvssMetrics{BaseScore: 2.1}},
 			},
+			Namespace: "github:language:java",
 		}},
 		Artifact: Package{Name: "p", Version: "1"},
 	}, {
@@ -307,8 +313,11 @@ func TestMapCVSSVendorAttribute(t *testing.T) {
 	if !ok {
 		t.Fatalf("vendor_attributes[CVSS] missing or wrong type")
 	}
-	if len(got) != 2 {
-		t.Fatalf("want sources nvd and oracle, got %v", got)
+	if len(got) != 3 {
+		t.Fatalf("want sources nvd, oracle and ghsa (no v2-only source), got %v", got)
+	}
+	if gh := got["ghsa"]; gh["V3Score"] != 6.1 {
+		t.Errorf("a source-less score from a github record must be keyed ghsa, not nvd: %v", got)
 	}
 	oracle := got["oracle"]
 	if oracle["V3Score"] != 8.1 || oracle["V3Vector"] != "CVSS:3.1/AV:N" || oracle["V2Score"] != nil {
@@ -316,12 +325,14 @@ func TestMapCVSSVendorAttribute(t *testing.T) {
 	}
 	nvd := got["nvd"]
 	if nvd["V3Score"] != 7.0 || nvd["V2Score"] != 5.0 || nvd["V2Vector"] != "AV:N/AC:L" {
-		t.Errorf("nvd must keep first v3 (source-less entry shares the nvd key) and v2: %v", nvd)
+		t.Errorf("nvd must keep its first v3 and v2: %v", nvd)
 	}
 	// Harbor's portal reads {source: {V3Score}} via JSON.
 	raw, _ := json.Marshal(findItem(t, rep, "CVE-2026-0002").VendorAttributes)
-	var back map[string]map[string]map[string]any
-	if err := json.Unmarshal(raw, &back); err != nil || back[AttrCVSS]["nvd"]["V3Score"] != 7.0 {
+	var back struct {
+		CVSS map[string]map[string]any `json:"CVSS"`
+	}
+	if err := json.Unmarshal(raw, &back); err != nil || back.CVSS["nvd"]["V3Score"] != 7.0 {
 		t.Errorf("json round trip: %v %s", err, raw)
 	}
 	if _, has := findItem(t, rep, "CVE-2026-0003").VendorAttributes[AttrCVSS]; has {
@@ -368,32 +379,8 @@ func TestMapFallsBackToRelatedCVSS(t *testing.T) {
 		t.Fatalf("preferred_cvss = %+v, want v3 7.5", item.PreferredCVSS)
 	}
 	m, _ := item.VendorAttributes[AttrCVSS].(map[string]map[string]any)
-	found := false
-	for _, e := range m {
-		if e["V3Score"] == 7.5 {
-			found = true
-		}
-	}
-	if !found {
-		t.Fatalf("vendor_attributes CVSS = %v, want a V3Score 7.5 entry", item.VendorAttributes[AttrCVSS])
-	}
-}
-
-func TestEffectiveCVSSPrefersOwnThenNVD(t *testing.T) {
-	score := func(v float64) []Cvss {
-		return []Cvss{{Version: "3.1", Metrics: CvssMetrics{BaseScore: v}}}
-	}
-	rel := func(ns string, v float64) VulnerabilityMetadata {
-		return VulnerabilityMetadata{Namespace: ns, Cvss: score(v)}
-	}
-	own := Match{Vulnerability: Vulnerability{VulnerabilityMetadata: VulnerabilityMetadata{Cvss: score(5)}},
-		RelatedVulnerabilities: []VulnerabilityMetadata{rel("nvd:cpe", 9)}}
-	if got := effectiveCVSS(own); got[0].Metrics.BaseScore != 5 {
-		t.Fatalf("own cvss must win, got %v", got)
-	}
-	fb := Match{RelatedVulnerabilities: []VulnerabilityMetadata{rel("github:x", 4), rel("nvd:cpe", 9)}}
-	if got := effectiveCVSS(fb); got[0].Metrics.BaseScore != 9 {
-		t.Fatalf("nvd:cpe must come first, got %v", got)
+	if len(m) != 1 || m["redhat"]["V3Score"] != 7.5 {
+		t.Fatalf("vendor_attributes CVSS = %v, want only redhat with V3Score 7.5", m)
 	}
 }
 
@@ -464,44 +451,21 @@ func TestMapDescriptionFallsBackToRelated(t *testing.T) {
 	}
 }
 
-func TestEffectiveDescriptionOrder(t *testing.T) {
-	m := Match{
-		Vulnerability: Vulnerability{VulnerabilityMetadata: VulnerabilityMetadata{Description: "own"}},
-		RelatedVulnerabilities: []VulnerabilityMetadata{
-			{Namespace: "github:x", Description: "gh"}, {Namespace: "nvd:cpe", Description: "nvd"},
-		},
-	}
-	if got := effectiveDescription(m); got != "own" {
-		t.Errorf("own wins, got %q", got)
-	}
-	m.Vulnerability.Description = " "
-	if got := effectiveDescription(m); got != "nvd" {
-		t.Errorf("nvd:cpe preferred, got %q", got)
-	}
-	m.RelatedVulnerabilities = m.RelatedVulnerabilities[:1]
-	if got := effectiveDescription(m); got != "gh" {
-		t.Errorf("any non-empty as last resort, got %q", got)
-	}
-}
-
 func TestCVSSSourceKey(t *testing.T) {
-	for in, want := range map[string]string{
-		"134c704f-9b21-4f2e-91b3-4a467353bcc0": "cisa-adp",
-		"3FF69D7A-14F2-4F67-A097-88DEE7810D18": "3ff69d7a-14f2-4f67-a097-88dee7810d18",
-		"":                                     "nvd",
-		"nvd@nist.gov":                         "nvd",
-		"other@nist.gov":                       "other@nist.gov",
-		"secalert_us@oracle.com":               "oracle",
-		"secalert@redhat.com":                  "redhat",
-		"security@ubuntu.com":                  "ubuntu",
-		"cve_disclosure@tech.gov.sg":           "govtech-sg",
-		"security-advisories@github.com":       "github",
-		"cvd@cert.pl":                          "cvd@cert.pl",
-		"psirt@example.co.uk":                  "psirt@example.co.uk",
-		"someone@sub.vendor.com":               "someone@sub.vendor.com",
+	for _, tc := range []struct{ source, namespace, want string }{
+		{"NVD@nist.gov", "debian:distro:debian:12", "nvd"},
+		{"secalert_us@oracle.com", "nvd:cpe", "oracle"},
+		{"cna@security.example.org", "", "cna@security.example.org"},
+		{"cna@security.example.net", "", "cna@security.example.net"},
+		{"", "github:language:java", "ghsa"},
+		{"", "redhat:distro:redhat:9", "redhat"},
+		{"", "ubuntu:distro:ubuntu:24.04", "ubuntu"},
+		{"", "nvd:cpe", "nvd"},
+		{"", "govulndb:language:go", "grype"},
+		{"", "", "grype"},
 	} {
-		if got := cvssSourceKey(in); got != want {
-			t.Errorf("cvssSourceKey(%q) = %q, want %q", in, got, want)
+		if got := cvssSourceKey(tc.source, tc.namespace); got != tc.want {
+			t.Errorf("cvssSourceKey(%q, %q) = %q, want %q", tc.source, tc.namespace, got, tc.want)
 		}
 	}
 }
@@ -512,7 +476,7 @@ func TestTrivyCVSSKeepsDistinctSources(t *testing.T) {
 		{Source: "56096609-bc02-44d5-8c89-cc887c27f7bb", Version: "3.1", Vector: "second", Metrics: CvssMetrics{BaseScore: 9}},
 		{Source: "cna@security.example.org", Version: "3.1", Vector: "third", Metrics: CvssMetrics{BaseScore: 7}},
 		{Source: "cna@security.example.net", Version: "3.1", Vector: "fourth", Metrics: CvssMetrics{BaseScore: 6}},
-	})
+	}, "nvd:cpe")
 	if len(got) != 4 || got["56096609-bc02-44d5-8c89-cc887c27f7bb"]["V3Score"] != 9.0 || got["cna@security.example.net"]["V3Score"] != 6.0 {
 		t.Errorf("every source must keep its score: %v", got)
 	}
@@ -541,7 +505,7 @@ func TestMapCWEIDsFromRealOutput(t *testing.T) {
 }
 
 func TestMapDeduplicatesCWEIDs(t *testing.T) {
-	got := cweIDs([]CWE{{ID: "CWE-79", Source: "nvd@nist.gov"}, {ID: "CWE-79", Source: "security@ubuntu.com"}, {ID: "CWE-20"}})
+	got := cweIDs([]CWE{{ID: "CWE-79", Source: "nvd@nist.gov"}, {ID: "CWE-79", Source: "security@ubuntu.com"}, {ID: "CWE-20"}}, "CVE-2026-0001")
 	if len(got) != 2 || got[0] != "CWE-79" || got[1] != "CWE-20" {
 		t.Errorf("cwe_ids = %q", got)
 	}
@@ -663,5 +627,248 @@ func TestMapMergeKeepsBestFix(t *testing.T) {
 				t.Errorf("severity = %v, want the first match's High", it.Severity)
 			}
 		})
+	}
+}
+
+// An ELSA relating several CVEs, reported as its first CVE, shows only that
+// CVE's score (shape of ELSA-2022-9221 in a real oraclelinux:8 scan).
+func TestMapMultiCVEAdvisoryShowsOnlyItsCVE(t *testing.T) {
+	nvd := func(id string, v float64) VulnerabilityMetadata {
+		return VulnerabilityMetadata{ID: id, Namespace: "nvd:cpe", Cvss: []Cvss{{Source: "nvd@nist.gov", Version: "3.1", Vector: "v" + id, Metrics: CvssMetrics{BaseScore: v}}}}
+	}
+	doc := &Document{Matches: []Match{{
+		Vulnerability: Vulnerability{VulnerabilityMetadata: VulnerabilityMetadata{
+			ID: "ELSA-2022-9221", Namespace: "oracle:distro:oraclelinux:8", Severity: "High",
+			CWEs: []CWE{{CVE: "CVE-2021-3580", ID: "CWE-20"}, {CVE: "CVE-2021-3580", ID: "CWE-20"}, {CVE: "CVE-2021-20232", ID: "CWE-416"}}}},
+		RelatedVulnerabilities: []VulnerabilityMetadata{nvd("CVE-2021-3580", 7.5), nvd("CVE-2021-20232", 9.8)},
+		Artifact:               Package{Name: "nettle", Version: "3.4.1"},
+	}}}
+	it := findItem(t, mustMap(t, newTestMapper(), doc), "CVE-2021-3580")
+	if it.PreferredCVSS == nil || *it.PreferredCVSS.ScoreV3 != 7.5 {
+		t.Errorf("preferred_cvss = %+v, want 7.5", it.PreferredCVSS)
+	}
+	m, _ := it.VendorAttributes[AttrCVSS].(map[string]map[string]any)
+	if len(m) != 1 || m["nvd"]["V3Score"] != 7.5 {
+		t.Errorf("CVSS = %v, want only nvd 7.5", m)
+	}
+	if len(it.CweIDs) != 1 || it.CweIDs[0] != "CWE-20" {
+		t.Errorf("cwe_ids = %q, want only CVE-2021-3580's CWE-20", it.CweIDs)
+	}
+}
+
+// An entry with a source keeps its key when an empty-source entry of the
+// same record maps to that key too.
+func TestTrivyCVSSSourcedEntryWins(t *testing.T) {
+	got := trivyCVSS([]Cvss{
+		{Version: "3.1", Metrics: CvssMetrics{BaseScore: 5}},
+		{Source: "nvd@nist.gov", Version: "3.1", Metrics: CvssMetrics{BaseScore: 9.8}},
+	}, "nvd:cpe")
+	if len(got) != 1 || got["nvd"]["V3Score"] != 9.8 {
+		t.Errorf("CVSS = %v, want nvd 9.8", got)
+	}
+}
+
+func TestCVSSRecord(t *testing.T) {
+	rel := func(id string, v float64) VulnerabilityMetadata {
+		return VulnerabilityMetadata{ID: id, Cvss: []Cvss{{Version: "3.1", Metrics: CvssMetrics{BaseScore: v}}}}
+	}
+	unscored := VulnerabilityMetadata{ID: "CVE-2026-0009"}
+	v4only := VulnerabilityMetadata{ID: "CVE-2026-0001", Cvss: []Cvss{{Version: "4.0", Metrics: CvssMetrics{BaseScore: 9.4}}}}
+	v2 := func(r VulnerabilityMetadata) VulnerabilityMetadata {
+		r.Cvss = []Cvss{{Version: "2.0", Metrics: CvssMetrics{BaseScore: 5}}}
+		return r
+	}
+	for _, tc := range []struct {
+		name    string
+		own     VulnerabilityMetadata
+		related []VulnerabilityMetadata
+		id      string
+		want    string // ID of the chosen record
+	}{
+		{"own score wins", rel("ALAS-1", 5), []VulnerabilityMetadata{rel("CVE-2026-0001", 9)}, "CVE-2026-0001", "ALAS-1"},
+		{"related with the reported id", VulnerabilityMetadata{ID: "ALAS-1"}, []VulnerabilityMetadata{rel("CVE-2026-0002", 9.8), rel("CVE-2026-0001", 3.1)}, "CVE-2026-0001", "CVE-2026-0001"},
+		{"an unscored record with the reported id beats a scored sibling", VulnerabilityMetadata{ID: "ALAS-1"}, []VulnerabilityMetadata{{ID: "ALAS-1"}, rel("CVE-2026-0002", 9.8)}, "ALAS-1", "ALAS-1"},
+		{"a multi-CVE advisory's own score does not cover one of its CVEs", rel("ELSA-1", 9.8), []VulnerabilityMetadata{rel("CVE-2026-0001", 7.5), rel("CVE-2026-0002", 5)}, "CVE-2026-0001", "CVE-2026-0001"},
+		{"a single-CVE advisory's own score covers its CVE", rel("GHSA-1", 9.8), []VulnerabilityMetadata{rel("CVE-2026-0001", 7.5)}, "CVE-2026-0001", "GHSA-1"},
+		{"a multi-CVE advisory reported under its own id keeps its score", rel("ELSA-1", 9.8), []VulnerabilityMetadata{rel("CVE-2026-0001", 7.5), rel("CVE-2026-0002", 5)}, "ELSA-1", "ELSA-1"},
+		{"a multi-CVE advisory's score never covers an unscored CVE of it", rel("GHSA-1", 9.8), []VulnerabilityMetadata{{ID: "CVE-2026-0001"}, rel("CVE-2026-0002", 5)}, "CVE-2026-0001", "CVE-2026-0001"},
+		{"one CVE in two related records is still a single-CVE advisory", rel("GHSA-1", 9.8), []VulnerabilityMetadata{{ID: "CVE-2026-0001", Namespace: "nvd:cpe", Cvss: rel("", 7.5).Cvss}, {ID: "CVE-2026-0001", Namespace: "github:language:go"}}, "CVE-2026-0001", "GHSA-1"},
+		{"else highest v3", VulnerabilityMetadata{ID: "ALAS-1"}, []VulnerabilityMetadata{rel("CVE-2026-0001", 3.1), rel("CVE-2026-0002", 9.8)}, "ALAS-1", "CVE-2026-0002"},
+		{"a reported CVE never takes another CVE's score", VulnerabilityMetadata{ID: "CVE-2026-0001"}, []VulnerabilityMetadata{rel("CVE-2026-0002", 9.8)}, "CVE-2026-0001", "CVE-2026-0001"},
+		{"a single-CVE advisory's 2.x yields to its CVE's 3.x", v2(VulnerabilityMetadata{ID: "ALAS-1"}), []VulnerabilityMetadata{rel("CVE-2026-0002", 9.8)}, "ALAS-1", "CVE-2026-0002"},
+		{"a multi-CVE advisory's 2.x stays under its own id", v2(VulnerabilityMetadata{ID: "ALAS-1"}), []VulnerabilityMetadata{rel("CVE-2026-0001", 7), rel("CVE-2026-0002", 9.8)}, "ALAS-1", "ALAS-1"},
+		{"a 3.x duplicate with the reported id beats a 2.x one", VulnerabilityMetadata{ID: "CVE-2026-0001"}, []VulnerabilityMetadata{v2(VulnerabilityMetadata{ID: "CVE-2026-0001", Namespace: "debian:distro:debian:12"}), {ID: "CVE-2026-0001", Namespace: "nvd:cpe", Cvss: rel("", 7.5).Cvss}}, "CVE-2026-0001", "CVE-2026-0001/nvd:cpe"},
+		{"a scored duplicate with the reported id wins", VulnerabilityMetadata{ID: "CVE-2026-0001"}, []VulnerabilityMetadata{{ID: "CVE-2026-0001", Namespace: "debian:distro:debian:12"}, {ID: "CVE-2026-0001", Namespace: "nvd:cpe", Cvss: rel("", 7.5).Cvss}}, "CVE-2026-0001", "CVE-2026-0001/nvd:cpe"},
+		{"first on a tie", VulnerabilityMetadata{ID: "ALAS-1"}, []VulnerabilityMetadata{rel("CVE-2026-0001", 7), rel("CVE-2026-0002", 7)}, "ALAS-1", "CVE-2026-0001"},
+		{"unscored related records are skipped", VulnerabilityMetadata{ID: "ALAS-1"}, []VulnerabilityMetadata{unscored, rel("CVE-2026-0002", 4)}, "ALAS-1", "CVE-2026-0002"},
+		{"nothing scored keeps the own record", VulnerabilityMetadata{ID: "ALAS-1"}, []VulnerabilityMetadata{unscored}, "ALAS-1", "ALAS-1"},
+		{"unscored record with the reported id shows no other CVE's score", VulnerabilityMetadata{ID: "ALAS-1"}, []VulnerabilityMetadata{v4only, rel("CVE-2026-0002", 9.8)}, "CVE-2026-0001", "CVE-2026-0001"},
+		{"own 2.x-only yields to a related 3.x", v2(VulnerabilityMetadata{ID: "ALAS-1"}), []VulnerabilityMetadata{rel("CVE-2026-0001", 7.5)}, "CVE-2026-0001", "CVE-2026-0001"},
+		{"a single-CVE advisory's 2.x beats an unscored record with the reported id", v2(VulnerabilityMetadata{ID: "ALAS-1"}), []VulnerabilityMetadata{v4only}, "CVE-2026-0001", "ALAS-1"},
+		{"a multi-CVE advisory's 2.x does not cover an unscored CVE of it", v2(VulnerabilityMetadata{ID: "ALAS-1"}), []VulnerabilityMetadata{v4only, rel("CVE-2026-0002", 9.8)}, "CVE-2026-0001", "CVE-2026-0001"},
+		{"own 2.x-only kept without a related 3.x", v2(VulnerabilityMetadata{ID: "ALAS-1"}), []VulnerabilityMetadata{v2(VulnerabilityMetadata{ID: "CVE-2026-0002"})}, "ALAS-1", "ALAS-1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := Match{Vulnerability: Vulnerability{VulnerabilityMetadata: tc.own}, RelatedVulnerabilities: tc.related}
+			r := cvssRecord(m, tc.id)
+			got := r.ID
+			if strings.Contains(tc.want, "/") {
+				got += "/" + r.Namespace
+			}
+			if got != tc.want {
+				t.Errorf("record = %s, want %s", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestEffectiveDescription(t *testing.T) {
+	rel := func(id, d string) VulnerabilityMetadata { return VulnerabilityMetadata{ID: id, Description: d} }
+	for _, tc := range []struct {
+		name    string
+		own     string
+		related []VulnerabilityMetadata
+		id      string
+		want    string
+	}{
+		{"own wins", "own", []VulnerabilityMetadata{rel("CVE-2026-0001", "a")}, "CVE-2026-0001", "own"},
+		{"related with the reported id", " ", []VulnerabilityMetadata{rel("CVE-2026-0002", "b"), rel("CVE-2026-0001", "a")}, "CVE-2026-0001", "a"},
+		{"the only related record", "", []VulnerabilityMetadata{rel("CVE-2026-0002", "b")}, "ALAS-1", "b"},
+		{"blank related with the reported id stays empty", "", []VulnerabilityMetadata{rel("CVE-2026-0001", " "), rel("CVE-2026-0002", "b")}, "CVE-2026-0001", ""},
+		{"a duplicate with the reported id and a text wins", "", []VulnerabilityMetadata{rel("CVE-2026-0001", ""), rel("CVE-2026-0001", "a"), rel("CVE-2026-0002", "b")}, "CVE-2026-0001", "a"},
+		{"own is trimmed", " own ", nil, "CVE-2026-0001", "own"},
+		{"one CVE in two related records counts as one", "", []VulnerabilityMetadata{{ID: "CVE-2026-0001", Namespace: "nvd:cpe", Description: "text"}, {ID: "CVE-2026-0001", Namespace: "github:language:go"}}, "ALAS-1", "text"},
+		{"a reported CVE never takes another CVE's text", "", []VulnerabilityMetadata{rel("CVE-2026-0002", "b")}, "CVE-2026-0001", ""},
+		{"several related, none matching, stays empty", "", []VulnerabilityMetadata{rel("CVE-2026-0001", "a"), rel("CVE-2026-0002", "b")}, "ALAS-1", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := Match{Vulnerability: Vulnerability{VulnerabilityMetadata: VulnerabilityMetadata{Description: tc.own}}, RelatedVulnerabilities: tc.related}
+			if got := effectiveDescription(m, tc.id); got != tc.want {
+				t.Errorf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestCWEIDsKeepAllForNonCVEID(t *testing.T) {
+	cwes := []CWE{{CVE: "CVE-2021-3580", ID: "CWE-20"}, {CVE: "CVE-2021-20232", ID: "CWE-416"}}
+	if got := cweIDs(cwes, "ELSA-2022-9221"); len(got) != 2 {
+		t.Errorf("an advisory reported under its own id keeps every CWE, got %q", got)
+	}
+	// GHSA records name the CVE in cwes[].cve; an entry naming a non-CVE id is
+	// kept, so a GHSA reported as its CVE cannot lose its CWEs that way.
+	if got := cweIDs([]CWE{{CVE: "GHSA-8jgm-h7xq-8rr6", ID: "CWE-20"}}, "CVE-2024-24790"); len(got) != 1 {
+		t.Errorf("non-CVE cve field must not drop the CWE, got %q", got)
+	}
+}
+
+// With CPE matching on, Grype reports CVE-2026-102554 for guava 33.0.0-jre in
+// jenkins/jenkins:2.440-jdk17 twice: nvd:cpe with only a CVSS 4 score first,
+// then the GHSA with a 3.1 score. The merged item shows the GHSA's score.
+func TestMapDuplicateFillsMissingScore(t *testing.T) {
+	v3 := func(v float64) []Cvss {
+		return []Cvss{{Version: "3.1", Vector: "CVSS:3.1/x", Metrics: CvssMetrics{BaseScore: v}}}
+	}
+	v4 := []Cvss{{Version: "4.0", Metrics: CvssMetrics{BaseScore: 8.2}}}
+	nvd := Match{Vulnerability: Vulnerability{VulnerabilityMetadata: VulnerabilityMetadata{ID: "CVE-2026-102554", Namespace: "nvd:cpe", Severity: "High", Cvss: v4}},
+		Artifact: Package{Name: "guava", Version: "33.0.0-jre"}}
+	ghsa := Match{Vulnerability: Vulnerability{VulnerabilityMetadata: VulnerabilityMetadata{ID: "GHSA-xxph-c9ww-hj94", Namespace: "github:language:java", Severity: "Medium",
+		Description: "d", CWEs: []CWE{{CVE: "CVE-2026-102554", ID: "CWE-502"}}, Cvss: append(v3(5.9), v4...)}},
+		RelatedVulnerabilities: []VulnerabilityMetadata{{ID: "CVE-2026-102554", Cvss: v4}},
+		Artifact:               Package{Name: "guava", Version: "33.0.0-jre"}}
+	for _, tc := range []struct {
+		name    string
+		matches []Match
+	}{
+		{"unscored first", []Match{nvd, ghsa}},
+		{"scored first", []Match{ghsa, nvd}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rep := mustMap(t, newTestMapper(), &Document{Matches: tc.matches})
+			if len(rep.Vulnerabilities) != 1 {
+				t.Fatalf("want one merged item, got %d", len(rep.Vulnerabilities))
+			}
+			it := rep.Vulnerabilities[0]
+			if p := it.PreferredCVSS; p == nil || p.ScoreV3 == nil || *p.ScoreV3 != 5.9 {
+				t.Errorf("preferred_cvss = %+v, want 5.9", it.PreferredCVSS)
+			}
+			if m, _ := it.VendorAttributes[AttrCVSS].(map[string]map[string]any); m["ghsa"]["V3Score"] != 5.9 {
+				t.Errorf("CVSS = %v, want ghsa 5.9", it.VendorAttributes[AttrCVSS])
+			}
+			if it.Description != "d" || len(it.CweIDs) != 1 {
+				t.Errorf("description %q, cwe_ids %q must be filled from the duplicate", it.Description, it.CweIDs)
+			}
+			if want := MapSeverity(tc.matches[0].Vulnerability.Severity); it.Severity != want {
+				t.Errorf("severity = %s, want the first match's %s", it.Severity, want)
+			}
+		})
+	}
+}
+
+// Without PreferCVE an ALAS relating several CVEs is reported under its own
+// id and shows the highest related 3.x score.
+func TestMapAdvisoryOwnIDTakesHighestRelatedScore(t *testing.T) {
+	m := newTestMapper()
+	m.Options.PreferCVE = false
+	nvd := func(id string, v float64) VulnerabilityMetadata {
+		return VulnerabilityMetadata{ID: id, Namespace: "nvd:cpe", Cvss: []Cvss{{Source: "nvd@nist.gov", Version: "3.1", Metrics: CvssMetrics{BaseScore: v}}}}
+	}
+	doc := &Document{Matches: []Match{{
+		Vulnerability:          Vulnerability{VulnerabilityMetadata: VulnerabilityMetadata{ID: "ALAS-1", Namespace: "amazon:distro:amazonlinux:2", Severity: "High"}},
+		RelatedVulnerabilities: []VulnerabilityMetadata{nvd("CVE-2026-0001", 7.5), nvd("CVE-2026-0002", 9.8)},
+		Artifact:               Package{Name: "p", Version: "1"},
+	}}}
+	it := findItem(t, mustMap(t, m, doc), "ALAS-1")
+	if p := it.PreferredCVSS; p == nil || *p.ScoreV3 != 9.8 {
+		t.Errorf("preferred_cvss = %+v, want 9.8", it.PreferredCVSS)
+	}
+	if c, _ := it.VendorAttributes[AttrCVSS].(map[string]map[string]any); len(c) != 1 || c["nvd"]["V3Score"] != 9.8 {
+		t.Errorf("CVSS = %v, want only nvd 9.8", it.VendorAttributes[AttrCVSS])
+	}
+}
+
+// ELSA-2022-9221's own text is the package changelog for several CVEs; the
+// item reported as CVE-2021-3580 shows that CVE's text instead.
+func TestEffectiveDescriptionMultiCVEAdvisory(t *testing.T) {
+	m := Match{
+		Vulnerability: Vulnerability{VulnerabilityMetadata: VulnerabilityMetadata{ID: "ELSA-2022-9221", Description: "Fixes CVE-2021-20232 and CVE-2021-3580."}},
+		RelatedVulnerabilities: []VulnerabilityMetadata{
+			{ID: "CVE-2021-3580", Description: "3580 text"}, {ID: "CVE-2021-20232", Description: "20232 text"},
+		},
+	}
+	for id, want := range map[string]string{
+		"CVE-2021-3580":  "3580 text",
+		"ELSA-2022-9221": "Fixes CVE-2021-20232 and CVE-2021-3580.",
+	} {
+		if got := effectiveDescription(m, id); got != want {
+			t.Errorf("%s: got %q, want %q", id, got, want)
+		}
+	}
+	m.RelatedVulnerabilities[0].Description = ""
+	if got := effectiveDescription(m, "CVE-2021-3580"); got != "" {
+		t.Errorf("without its own text the CVE stays empty, got %q", got)
+	}
+	single := Match{Vulnerability: Vulnerability{VulnerabilityMetadata: VulnerabilityMetadata{ID: "GHSA-1", Description: "ghsa text"}},
+		RelatedVulnerabilities: []VulnerabilityMetadata{{ID: "CVE-2026-0001", Description: "nvd text"}}}
+	if got := effectiveDescription(single, "CVE-2026-0001"); got != "ghsa text" {
+		t.Errorf("a single-CVE advisory keeps its own text, got %q", got)
+	}
+}
+
+// Two duplicates with a 3.x score: the higher one wins in either order.
+func TestMapDuplicateHigherScoreWins(t *testing.T) {
+	mk := func(ns string, v float64) Match {
+		return Match{Vulnerability: Vulnerability{VulnerabilityMetadata: VulnerabilityMetadata{ID: "CVE-2026-0009", Namespace: ns, Severity: "High",
+			Cvss: []Cvss{{Source: "s@" + ns, Version: "3.1", Metrics: CvssMetrics{BaseScore: v}}}}}, Artifact: Package{Name: "p", Version: "1"}}
+	}
+	a, b := mk("nvd:cpe", 7.5), mk("github:language:go", 9.8)
+	for _, ms := range [][]Match{{a, b}, {b, a}} {
+		it := mustMap(t, newTestMapper(), &Document{Matches: ms}).Vulnerabilities[0]
+		if *it.PreferredCVSS.ScoreV3 != 9.8 {
+			t.Errorf("preferred_cvss = %v, want 9.8", *it.PreferredCVSS.ScoreV3)
+		}
+		if c, _ := it.VendorAttributes[AttrCVSS].(map[string]map[string]any); len(c) != 1 || c["s@github:language:go"]["V3Score"] != 9.8 {
+			t.Errorf("CVSS = %v, want only the 9.8 source", it.VendorAttributes[AttrCVSS])
+		}
 	}
 }
