@@ -60,7 +60,11 @@ Dependency direction: `api -> job, grype, harbor`; `grype -> harbor`;
 | `vendor_attributes` | `purl`, `namespace`, `matcher` (first matchDetails), `fix_state`, `grype_id` |
 
 Items with equal `(id, package, version)` are merged: links unioned,
-first layer wins. Items are sorted by severity desc, id asc, package
+first layer wins. A later duplicate with a better fix source
+(`suggestedVersion`, then `fix.versions`, then none) supplies
+`fix_version`, `status` and the `fix_state`, `matcher`, `namespace` and
+`grype_id` attributes; everything else, severity included, stays with
+the first match. Items are sorted by severity desc, id asc, package
 asc. Report severity = max item severity, `Unknown` for an empty report.
 
 ## Metadata

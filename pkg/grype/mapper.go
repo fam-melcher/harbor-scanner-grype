@@ -61,15 +61,30 @@ const (
 func (m *Mapper) Map(doc *Document, artifact harbor.Artifact) *harbor.ScanReport {
 	items := make([]harbor.VulnerabilityItem, 0, len(doc.Matches))
 	index := make(map[itemKey]int, len(doc.Matches))
+	rank := make([]int, 0, len(doc.Matches)) // per item: fixRank of its fix
 	for _, match := range doc.Matches {
 		id := pickID(match, m.Options.PreferCVE)
 		key := itemKey{ID: id, Pkg: match.Artifact.Name, Version: match.Artifact.Version}
 		if i, ok := index[key]; ok {
 			items[i].Links = unionLinks(items[i].Links, matchLinks(match))
+			if r := fixRank(match); r > rank[i] {
+				// A duplicate with a better fix source supplies the fix, its
+				// status and the attributes describing where it came from.
+				w := newItem(match, id, m.Options.StatusFromFix)
+				items[i].FixVersion, items[i].Status, rank[i] = w.FixVersion, w.Status, r
+				for _, k := range []string{AttrFixState, AttrMatcher, AttrNamespace, AttrGrypeID} {
+					if v, ok := w.VendorAttributes[k]; ok {
+						items[i].VendorAttributes[k] = v
+					} else {
+						delete(items[i].VendorAttributes, k)
+					}
+				}
+			}
 			continue
 		}
 		index[key] = len(items)
 		items = append(items, newItem(match, id, m.Options.StatusFromFix))
+		rank = append(rank, fixRank(match))
 	}
 	sort.Slice(items, func(i, j int) bool {
 		if items[i].Severity.Rank() != items[j].Severity.Rank() {
@@ -417,4 +432,17 @@ func suggestedFixVersion(details []MatchDetails, versions []string) string {
 		return versions[0]
 	}
 	return ""
+}
+
+// fixRank ranks a match's fix source: 2 suggestion, 1 fix.versions only, 0 none.
+func fixRank(match Match) int {
+	for _, d := range match.MatchDetails {
+		if d.Fix != nil && d.Fix.SuggestedVersion != "" {
+			return 2
+		}
+	}
+	if len(match.Vulnerability.Fix.Versions) > 0 {
+		return 1
+	}
+	return 0
 }
