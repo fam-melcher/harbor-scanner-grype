@@ -276,9 +276,12 @@ func TestMapPicksFixForInstalledBranch(t *testing.T) {
 			VulnerabilityMetadata: VulnerabilityMetadata{ID: "CVE-2026-0001", Severity: "High"},
 			Fix:                   Fix{Versions: []string{"17.0.21.1", "21.0.13.1", "25.0.5.1", "27.0.1.1"}, State: "fixed"},
 		},
-		MatchDetails: []MatchDetails{{Found: map[string]any{
-			"versionConstraint": ">= 12, < 17.0.21.1||>= 18, < 21.0.13.1||>= 22, < 25.0.5.1||>= 26, < 27.0.1.1 (jvm)",
-		}}},
+		MatchDetails: []MatchDetails{{
+			Found: map[string]any{
+				"versionConstraint": ">= 12, < 17.0.21.1||>= 18, < 21.0.13.1||>= 22, < 25.0.5.1||>= 26, < 27.0.1.1 (jvm)",
+			},
+			Fix: &FixDetails{SuggestedVersion: "21.0.13.1"},
+		}},
 		Artifact: Package{Name: "openjdk", Version: "21.0.13+9-LTS"},
 	}}}
 	rep := mustMap(t, newTestMapper(), doc)
@@ -545,5 +548,25 @@ func TestMapDeduplicatesCWEIDs(t *testing.T) {
 	got := cweIDs([]CWE{{ID: "CWE-79", Source: "nvd@nist.gov"}, {ID: "CWE-79", Source: "security@ubuntu.com"}, {ID: "CWE-20"}})
 	if len(got) != 2 || got[0] != "CWE-79" || got[1] != "CWE-20" {
 		t.Errorf("cwe_ids = %q", got)
+	}
+}
+
+func TestSuggestedFixVersion(t *testing.T) {
+	log4j := []string{"2.3.2", "2.12.4", "2.17.1"}
+	for _, tc := range []struct {
+		name     string
+		details  []MatchDetails
+		versions []string
+		want     string
+	}{
+		{"suggestion wins over the oldest branch", []MatchDetails{{Fix: &FixDetails{SuggestedVersion: "2.17.1"}}}, log4j, "2.17.1"},
+		{"first non-empty suggestion across details", []MatchDetails{{}, {Fix: &FixDetails{}}, {Fix: &FixDetails{SuggestedVersion: "2.17.1"}}, {Fix: &FixDetails{SuggestedVersion: "2.12.4"}}}, log4j, "2.17.1"},
+		{"no suggestion falls back to the first entry", []MatchDetails{{}}, log4j, "2.3.2"},
+		{"no details falls back to the first entry", nil, log4j, "2.3.2"},
+		{"nothing fixed", []MatchDetails{{}}, nil, ""},
+	} {
+		if got := suggestedFixVersion(tc.details, tc.versions); got != tc.want {
+			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
+		}
 	}
 }

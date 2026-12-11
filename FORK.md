@@ -55,11 +55,10 @@ image build, and nothing else.
 Report-mapping bugs in `pkg/grype/mapper.go`, present upstream, fixed here (v0.3.0, item 4 in v0.4.0):
 
 1. **Wrong fix version.** Upstream reports the first `fix.versions` entry, which is the oldest
-   branch's fix: a Java 21 `openjdk` package showed 17.0.21.1. The adapter now evaluates
-   `matchDetails[].found.versionConstraint` against the installed version and returns the fix that
-   closes the matching segment (21.0.13.1). Without a usable constraint it takes the smallest fix
-   above the installed version on the same major, else the first entry. Single-entry lists are
-   unchanged.
+   branch's fix: a Java 21 `openjdk` package showed 17.0.21.1. The adapter now reports Grype's own
+   `matchDetails[].fix.suggestedVersion` (the smallest fix above the installed version, computed by
+   Grype for every ecosystem), the first non-empty one across the match details, and falls back to
+   the first entry when there is none (v0.5.2; earlier versions carried their own comparators).
 2. **Empty CVSS3 column.** Harbor's portal renders that column from `vendor_attributes.CVSS`
    (Trivy's `{source: {V3Score, V3Vector, V2Score, V2Vector}}`), not from `preferred_cvss`. Both
    are now written.
@@ -97,8 +96,10 @@ fails; a canceled wait never takes a slot. The scan and every SBOM of a job shar
 (`SCANNER_SCAN_TIMEOUT`). With `SCANNER_GRYPE_DB_AUTO_UPDATE` on, scans run one at a time. Without
 a DB at startup the adapter downloads it before serving and exits if that fails. A pending SBOM
 report's `Location` keeps `sbom_media_type`.
-JVM versions follow Grype's normalizer (`8.0-update302-b08` is `8.0.302+8`, not a pre-release).
 SPDX and CycloneDX for one job come from a single Syft catalog; a `null` SBOM fails the job.
+
+Changes in v0.5.2: fix-version selection uses Grype's `suggestedVersion` (see upstream bug 1). The
+version comparators of v0.3.0 to v0.5.1 are removed, so the format-specific rules above no longer apply.
 
 Known limit: CVSS v4-only findings (e.g. CVE-2026-4738) show no score. Harbor 2.15.4's report model
 (`preferred_cvss`) and portal only know CVSS v3 and v2, and v4 is deliberately not put into v3 fields.

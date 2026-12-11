@@ -49,8 +49,8 @@ const (
 //   - one item per (id, package, version); duplicates are merged, links
 //     unioned, first layer kept
 //   - severity mapped 1:1 (Critical/High/Medium/Low/Negligible/Unknown)
-//   - fix_version = the fix.versions entry for the installed version's
-//     branch (see selectFixVersion), empty if there is none
+//   - fix_version = Grype's suggestedVersion (the smallest fix above the
+//     installed version), else the first fix.versions entry, else empty
 //   - links = dataSource first, then urls, deduplicated, in order
 //   - preferred_cvss from the first CVSS 3.x and first CVSS 2.x entry
 //   - vendor_attributes["CVSS"] in Trivy's shape, which Harbor's portal
@@ -140,7 +140,7 @@ func newItem(match Match, id string, statusFromFix bool) harbor.VulnerabilityIte
 	v := match.Vulnerability
 	a := match.Artifact
 	cvss := effectiveCVSS(match)
-	fixVersion := selectFixVersion(a.Version, v.Fix.Versions, versionConstraints(match.MatchDetails))
+	fixVersion := suggestedFixVersion(match.MatchDetails, v.Fix.Versions)
 	item := harbor.VulnerabilityItem{
 		ID:               id,
 		Pkg:              a.Name,
@@ -400,4 +400,20 @@ func cvssSourceKey(source string) string {
 		return k
 	}
 	return s
+}
+
+// suggestedFixVersion returns the first non-empty suggestedVersion across the
+// match details: Grype computes it with its own comparator as the smallest fix
+// above the installed version. Without one it falls back to the first
+// fix.versions entry.
+func suggestedFixVersion(details []MatchDetails, versions []string) string {
+	for _, d := range details {
+		if d.Fix != nil && d.Fix.SuggestedVersion != "" {
+			return d.Fix.SuggestedVersion
+		}
+	}
+	if len(versions) > 0 {
+		return versions[0]
+	}
+	return ""
 }
