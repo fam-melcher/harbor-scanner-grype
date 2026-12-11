@@ -1105,3 +1105,24 @@ func TestMapDuplicateScoreFromOneMatch(t *testing.T) {
 		}
 	}
 }
+
+// Equal preferred scores: the whole attribute breaks the tie, so the result
+// does not depend on match order.
+func TestMapDuplicateTieComparesAttribute(t *testing.T) {
+	mk := func(v float64) Match {
+		return Match{Vulnerability: Vulnerability{VulnerabilityMetadata: VulnerabilityMetadata{ID: "GHSA-aaaa-bbbb-cccc", Namespace: "github:language:go", Severity: "High",
+			Cvss: []Cvss{
+				{Source: "nvd@nist.gov", Version: "3.1", Vector: "AV:N/NVD", Metrics: CvssMetrics{BaseScore: 9.8}},
+				{Version: "3.1", Vector: "AV:N/GHSA", Metrics: CvssMetrics{BaseScore: v}},
+			}}}, Artifact: Package{Name: "guava", Version: "1.0"}}
+	}
+	var got []string
+	for _, ms := range [][]Match{{mk(7.0), mk(8.0)}, {mk(8.0), mk(7.0)}} {
+		it := mustMap(t, newTestMapper(), &Document{Matches: ms}).Vulnerabilities[0]
+		b, _ := json.Marshal(it.VendorAttributes[AttrCVSS])
+		got = append(got, string(b))
+	}
+	if got[0] != got[1] {
+		t.Errorf("attribute depends on match order: %s vs %s", got[0], got[1])
+	}
+}

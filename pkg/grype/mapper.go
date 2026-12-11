@@ -1,6 +1,7 @@
 package grype
 
 import (
+	"encoding/json"
 	"sort"
 	"strings"
 	"time"
@@ -291,16 +292,16 @@ func layerFrom(locations []Location) *harbor.Layer {
 // attribute together; the higher severity wins too, so a Harbor policy on
 // severity does not depend on match order. Like cvssRecord, one match
 // supplies the score: the better duplicate's attribute replaces the item's
-// whole, sources only the other match lists are not merged in. An empty description, CWE list
-// or layer is filled. Fills take the first non-empty value in
-// match order; everything else stays with the first match.
+// whole, sources only the other match lists are not merged in. An empty
+// description, CWE list or layer is filled. Fills take the first non-empty
+// value in match order; everything else stays with the first match.
 func fillFromDuplicate(item *harbor.VulnerabilityItem, dup harbor.VulnerabilityItem) {
 	if better(dup, *item) {
 		item.PreferredCVSS = dup.PreferredCVSS
 		if c, ok := dup.VendorAttributes[AttrCVSS]; ok {
 			item.VendorAttributes[AttrCVSS] = c
 		} else {
-			delete(item.VendorAttributes, AttrCVSS)
+			delete(item.VendorAttributes, AttrCVSS) // defensive: unreachable today
 		}
 	}
 	if dup.Severity.Rank() > item.Severity.Rank() {
@@ -341,19 +342,12 @@ func better(a, b harbor.VulnerabilityItem) bool {
 	return tieKey(a) < tieKey(b)
 }
 
-// tieKey orders items with equal scores: their vectors, then their CVSS
-// source keys.
+// tieKey orders items with equal scores: their vectors, then their whole
+// CVSS attribute (JSON with sorted keys), so the same set of matches always
+// keeps the same attribute, whatever their order.
 func tieKey(it harbor.VulnerabilityItem) string {
-	keys := []string{it.PreferredCVSS.VectorV3, it.PreferredCVSS.VectorV2}
-	if c, ok := it.VendorAttributes[AttrCVSS].(map[string]map[string]any); ok {
-		src := make([]string, 0, len(c))
-		for k := range c {
-			src = append(src, k)
-		}
-		sort.Strings(src)
-		keys = append(keys, src...)
-	}
-	return strings.Join(keys, "\x00")
+	attr, _ := json.Marshal(it.VendorAttributes[AttrCVSS])
+	return strings.Join([]string{it.PreferredCVSS.VectorV3, it.PreferredCVSS.VectorV2, string(attr)}, "\x00")
 }
 
 // scoreRank orders preferred_cvss values: 2 with a 3.x score, 1 with only a
