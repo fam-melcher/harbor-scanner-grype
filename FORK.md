@@ -124,8 +124,15 @@ from one advisory Grype relates to it, never when another CVE is related. CNAs N
 Harbor keeps description, CWE IDs and the CVSS attribute of a stored finding from its first scan;
 rescans update only severity, status and fix version, so these changes show for new findings.
 
+Changes in v0.5.6: Grype v0.124.0, Syft v1.58.0 and Go 1.27.5 (builder image and `go.mod`, so the
+CI tests run on the same Go). The mapper is unchanged. Scanned with the same day's DB, 8 real images
+(Debian, Alpine, Ubuntu, Python, Temurin, PostgreSQL, Jenkins, this adapter) give the same findings,
+fix versions, severities, CVSS and CWEs as with v0.5.5, and so do 6 of them on the Syft path
+(`SCANNER_SYFT_INCLUDE_OWNED_BINARIES=true`); only the link order of a few Go stdlib findings
+differs.
+
 Known limit: CVSS v4-only findings (e.g. CVE-2026-4738) show no score. Harbor 2.15.4's report model
 (`preferred_cvss`) and portal only know CVSS v3 and v2, and v4 is deliberately not put into v3 fields.
 
-The Dockerfile builds with Go 1.26 on a distroless nonroot base and pins Grype and Syft to releases;
+The Dockerfile builds with Go 1.27.5 on a distroless nonroot base and pins Grype and Syft to releases;
 `.github/workflows/image.yml` publishes a signed multi-arch image to GHCR on `v*` tags.
