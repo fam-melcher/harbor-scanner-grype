@@ -1,11 +1,11 @@
 # syntax=docker/dockerfile:1
 
-ARG GRYPE_VERSION=v0.122.1
-ARG SYFT_VERSION=v1.57.2
+ARG GRYPE_VERSION=v0.124.0
+ARG SYFT_VERSION=v1.58.0
 
 # Stage 1: build the adapter. Standard-library-only, so there is no
 # go.sum to vendor; CGO_ENABLED=0 produces a static binary.
-FROM --platform=$BUILDPLATFORM golang:1.26 AS builder
+FROM --platform=$BUILDPLATFORM golang:1.27.5 AS builder
 ARG TARGETOS=linux
 ARG TARGETARCH
 WORKDIR /src
